@@ -1711,11 +1711,16 @@ async function printBook() {
   ];
   for (const memory of memories) {
     parts.push('<section class="print-page">');
+    if (isLocked(memory)) {
+      parts.push('<p class="print-date">Капсула времени</p>');
+      parts.push('<h2 class="print-title">Закрыто до ', esc(formatFull(parseISO(memory.openAt))), '</h2>');
+      parts.push('<div class="print-lock">Это воспоминание откроется позже.</div>');
+      parts.push('</section>');
+      continue;
+    }
     parts.push('<p class="print-date">', esc(formatFull(parseISO(memory.date))), memory.mood ? ' · ' + esc(memory.mood) : '', '</p>');
     parts.push('<h2 class="print-title">', esc(memory.title), '</h2>');
-    if (isLocked(memory)) {
-      parts.push('<div class="print-lock">Капсула времени — откроется ', esc(formatFull(parseISO(memory.openAt))), '</div>');
-    } else {
+    {
       let src = memory.photoUrl || '';
       if (!src && memory.photo) {
         const data = await getPhoto(memory.id);
@@ -1748,8 +1753,22 @@ async function printBook() {
     });
     setTimeout(resolve, 2500);
   });
-  window.print();
-  setTimeout(() => book.remove(), 1500);
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    book.remove();
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  try {
+    window.print();
+  } catch (error) {
+    cleanup();
+    toast('Не удалось открыть печать');
+    return;
+  }
+  setTimeout(cleanup, 20000);
   toast('В окне печати выберите «Сохранить в PDF»');
 }
 

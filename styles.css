@@ -1735,3 +1735,11 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
   #print-book .print-lock { padding: 12mm 0; text-align: center; color: #a06880; font-size: 12pt; }
   @page { margin: 16mm; }
 }
+
+
+[data-style="kawaii"] { color-scheme: light; }
+
+@media (max-width: 360px) {
+  .pickme-btn span { display: none; }
+  .pickme-btn { width: 32px; padding: 0; justify-content: center; }
+}

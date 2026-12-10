@@ -18,9 +18,11 @@
 <script>
   try {
     var raw = localStorage.getItem('dvoje.v1');
-    var theme = raw ? (JSON.parse(raw).theme || 'auto') : 'auto';
+    var saved = raw ? JSON.parse(raw) : {};
+    var theme = saved.theme || 'auto';
     var dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.style = saved.kawaii ? 'kawaii' : 'default';
   } catch (e) {}
 </script>
 </head>
