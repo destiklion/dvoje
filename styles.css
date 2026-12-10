@@ -1873,3 +1873,13 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 .miss-btn:active { transform: scale(0.97); }
 
 #role-switch button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.miss-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.miss-row .miss-btn { margin-top: 0; }
+.fart-btn { border-style: solid; opacity: 0.92; }

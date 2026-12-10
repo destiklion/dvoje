@@ -70,6 +70,10 @@ function playSound(name) {
     case 'tick':
       tone(320, 280, 0.045, 'sine', 0.018);
       break;
+    case 'fart':
+      tone(95, 55, 0.45, 'sawtooth', 0.06);
+      tone(60, 40, 0.5, 'square', 0.02, 0.02);
+      break;
     case 'unlock':
       [392, 523, 659].forEach((freq, index) => tone(freq, freq, 0.12, 'sine', 0.04, index * 0.06));
       break;
@@ -713,7 +717,7 @@ async function syncPushRegistration() {
   } catch (error) {}
 }
 
-async function sendMiss(button) {
+async function sendPing(kind, button) {
   if (!state.sync.enabled) {
     toast('Сначала подключи синхронизацию');
     return;
@@ -726,16 +730,29 @@ async function sendMiss(button) {
         apikey: state.sync.key,
         Authorization: 'Bearer ' + state.sync.key,
       },
-      body: JSON.stringify({ code: state.sync.code, from: state.deviceId, name: myName() }),
+      body: JSON.stringify({ code: state.sync.code, from: state.deviceId, name: myName(), kind }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error('push failed');
-    if (button) burstHearts(button, '💌', 6);
-    playSound('sparkle');
-    toast(data.total ? 'Скучаю отправлено 💌' : 'У второй половинки уведомления не включены');
+    if (button) burstHearts(button, kind === 'fart' ? '💨' : '💌', 6);
+    playSound(kind === 'fart' ? 'fart' : 'sparkle');
+    toast(
+      data.total
+        ? (kind === 'fart' ? 'Пук отправлен 💨' : 'Скучаю отправлено 💌')
+        : 'У второй половинки уведомления не включены'
+    );
   } catch (error) {
     toast('Не получилось отправить');
   }
+}
+
+async function sendMiss(button) {
+  await sendPing('miss', button);
+}
+
+async function sendFart(button) {
+  if (navigator.vibrate) navigator.vibrate(20);
+  await sendPing('fart', button);
 }
 
 async function registerReminders() {
@@ -3465,6 +3482,7 @@ function wire() {
   });
 
   on('#miss-btn', 'click', (event) => sendMiss(event.currentTarget));
+  on('#fart-btn', 'click', (event) => sendFart(event.currentTarget));
 
   on('#pickme', 'click', toggleKawaii);
   on('#poop-add', 'click', (event) => addPoop(event.currentTarget));
