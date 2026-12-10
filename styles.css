@@ -1490,3 +1490,9 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
   25% { transform: translateX(-6px); }
   75% { transform: translateX(6px); }
 }
+
+[data-theme="dark"] .lock {
+  background-image:
+    radial-gradient(55% 42% at 8% 0%, rgba(190, 60, 90, 0.20), transparent 72%),
+    radial-gradient(45% 38% at 102% 16%, rgba(200, 100, 60, 0.16), transparent 72%);
+}

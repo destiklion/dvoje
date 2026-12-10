@@ -2,6 +2,11 @@ const STORE = 'dvoje.v1';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const on = (selector, event, handler) => {
+  const node = $(selector);
+  if (node) node.addEventListener(event, handler);
+  return node;
+};
 const j = (...parts) => parts.flat(Infinity).join('');
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -572,6 +577,7 @@ try {
 } catch (error) {
   lockConfig = null;
 }
+if (!lockConfig || !lockConfig.salt || !lockConfig.hash) lockConfig = null;
 
 async function hashCode(code, salt) {
   const data = new TextEncoder().encode(salt + ':' + code);
@@ -767,16 +773,20 @@ function renderCheckin() {
     const mood = checkinMood(device);
     if (mood) partnerMood = mood;
   }
-  $('#checkin-partner').textContent = partnerMood ? state.partner + ' ' + partnerMood : '';
+  const partnerNode = $('#checkin-partner');
+  if (partnerNode) partnerNode.textContent = partnerMood ? state.partner + ' ' + partnerMood : '';
   holder.innerHTML = CHECKIN_MOODS.map((mood) =>
     j(
-      '<button class="mood ', mood === mine ? 'is-active' : '', '" type="button" data-checkin="', mood,
-      '" aria-pressed="', String(mood === mine), '">', mood, '</button>'
+      '<button class="mood ', mood === mine ? 'is-active' : '', '" type="button" data-checkin="', esc(mood),
+      '" aria-pressed="', String(mood === mine), '">', esc(mood), '</button>'
     )
   ).join('');
-  $('#checkin-hint').textContent = mine
-    ? 'Твоё настроение сегодня: ' + mine
-    : 'Отметь настроение — вторая половинка увидит.';
+  const hintNode = $('#checkin-hint');
+  if (hintNode) {
+    hintNode.textContent = mine
+      ? 'Твоё настроение сегодня: ' + mine
+      : 'Отметь настроение — вторая половинка увидит.';
+  }
 }
 
 function renderHome() {
@@ -803,7 +813,8 @@ function renderHome() {
   renderFlashback();
   renderCheckin();
   const questionIndex = Math.floor(startOfDay(new Date()).getTime() / 86400000) % QUESTIONS.length;
-  $('#question-text').textContent = QUESTIONS[questionIndex];
+  const questionNode = $('#question-text');
+  if (questionNode) questionNode.textContent = QUESTIONS[questionIndex];
 
   const event = nextEvent();
   const holder = $('#next-event');
@@ -861,12 +872,13 @@ function miniMemoryMarkup(memory) {
     ? '<span class="mini-thumb">' + photoTag(memory, '') + '</span>'
     : '<span class="mini-thumb" aria-hidden="true">' + (memory.mood || '📷') + '</span>';
   const reactions = reactionSummary(memory);
+  const safeReactions = reactions ? esc(reactions) : '';
   return j(
     '<button class="mini" type="button" data-open-memory="', esc(memory.id), '">',
     thumb,
     '<span class="mini-body">',
     '<span class="mini-title">', esc(memory.title), '</span>',
-    '<span class="mini-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', reactions ? ' · ' + reactions : '', '</span>',
+    '<span class="mini-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', safeReactions ? ' · ' + safeReactions : '', '</span>',
     '</span>',
     '<span class="mini-arrow" aria-hidden="true">›</span>',
     '</button>'
@@ -890,6 +902,15 @@ function renderFeed() {
       : 'Ваша общая история — пока с чистого листа.';
   empty.hidden = memories.length > 0;
   list.hidden = memories.length === 0;
+  const emptyText = $('#empty-text');
+  const emptyAdd = $('#add-memory-2');
+  if (query) {
+    if (emptyText) emptyText.textContent = 'Ничего не нашлось. Попробуйте другое слово.';
+    if (emptyAdd) emptyAdd.hidden = true;
+  } else {
+    if (emptyText) emptyText.textContent = 'Здесь появятся ваши моменты.';
+    if (emptyAdd) emptyAdd.hidden = false;
+  }
   list.innerHTML = memories
     .map((memory) => {
       if (isLocked(memory)) {
@@ -903,6 +924,7 @@ function renderFeed() {
       const photo = photoTag(memory, 'memory-photo');
       const text = memory.text ? '<span class="memory-text">' + esc(memory.text) + '</span>' : '';
       const reactions = reactionSummary(memory);
+      const safeReactions = reactions ? esc(reactions) : '';
       return j(
         '<button class="memory" type="button" data-open-memory="', esc(memory.id), '">',
         photo,
@@ -910,7 +932,7 @@ function renderFeed() {
         '<span class="memory-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</span>',
         '<span class="memory-title">', esc(memory.title), '</span>',
         text,
-        reactions ? '<span class="memory-reactions">' + reactions + '</span>' : '',
+        safeReactions ? '<span class="memory-reactions">' + safeReactions + '</span>' : '',
         '</span></button>'
       );
     })
@@ -1027,8 +1049,14 @@ async function sharePoster() {
   ctx.fillText('Д В О Е', 80, 120);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 58px Georgia, serif';
-  ctx.fillText(state.me + ' и ' + state.partner, 80, 250);
+  let nameSize = 58;
+  ctx.font = '600 ' + nameSize + 'px Georgia, serif';
+  const names = state.me + ' и ' + state.partner;
+  while (ctx.measureText(names).width > 900 && nameSize > 32) {
+    nameSize -= 2;
+    ctx.font = '600 ' + nameSize + 'px Georgia, serif';
+  }
+  ctx.fillText(names, 80, 250);
 
   ctx.font = '600 230px Georgia, serif';
   ctx.fillText(numberFmt.format(daysTogether()), 72, 600);
@@ -1071,11 +1099,19 @@ async function sharePoster() {
     return;
   }
   const file = new File([blob], 'dvoje-itogi.png', { type: 'image/png' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  let canShare = false;
+  try {
+    canShare = Boolean(navigator.canShare) && navigator.canShare({ files: [file] });
+  } catch (error) {
+    canShare = false;
+  }
+  if (canShare) {
     try {
       await navigator.share({ files: [file], title: 'Наши итоги' });
       return;
-    } catch (error) {}
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+    }
   }
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -1097,8 +1133,8 @@ function reactionButtonsMarkup(memory) {
   }
   return REACTIONS.map((emoji) =>
     j(
-      '<button class="reaction ', emoji === mine ? 'is-mine' : '', '" type="button" data-react="', emoji, '">',
-      emoji,
+      '<button class="reaction ', emoji === mine ? 'is-mine' : '', '" type="button" data-react="', esc(emoji), '">',
+      esc(emoji),
       counts[emoji] ? ' <small>' + counts[emoji] + '</small>' : '',
       '</button>'
     )
@@ -1746,6 +1782,7 @@ async function importData(file) {
       onConfirm: async () => {
         state = normalize(payload.state);
         state.deviceId = uid();
+        resetRoomFolder();
         save();
         if (payload.photos) {
           for (const id of Object.keys(payload.photos)) await putPhoto(id, payload.photos[id]);
@@ -1856,6 +1893,8 @@ function resetAll() {
         }
       } catch (error) {}
       localStorage.removeItem(STORE);
+      localStorage.removeItem(LOCK_KEY);
+      lockConfig = null;
       location.replace(location.pathname);
     },
   });
@@ -1999,6 +2038,7 @@ function applyMerged(merged) {
   state.start = merged.start;
   state.profileUpdatedAt = merged.profileUpdatedAt;
   state.counters = merged.counters;
+  state.checkins = merged.checkins || {};
   state.memories = merged.memories;
   state.dates = merged.dates;
   state.plans = merged.plans;
@@ -2373,8 +2413,11 @@ function showWelcome() {
 function boot() {
   applyTheme();
   if (lockConfig && !unlocked) {
-    showLock();
-    return;
+    if ($('#lock')) {
+      showLock();
+      return;
+    }
+    unlocked = true;
   }
   if (!hasProfile()) {
     showWelcome();
@@ -2431,7 +2474,7 @@ function wire() {
 
   $('#compliment-next').addEventListener('click', nextCompliment);
 
-  $('#welcome-sync').addEventListener('click', () => openSyncSetup());
+  on('#welcome-sync', 'click', () => openSyncSetup());
 
   $('#home-memories').addEventListener('click', (event) => {
     if (event.target.closest('[data-add-memory]')) {
@@ -2569,24 +2612,24 @@ function wire() {
     button.addEventListener('click', () => switchTab(button.dataset.goto));
   });
 
-  $('#feed-search').addEventListener('input', (event) => {
+  on('#feed-search', 'input', (event) => {
     feedQuery = event.target.value || '';
     renderFeed();
   });
 
-  $('#calendar-btn').addEventListener('click', downloadCalendar);
+  on('#calendar-btn', 'click', downloadCalendar);
 
-  $('#summary-card').addEventListener('click', (event) => {
+  on('#summary-card', 'click', (event) => {
     if (event.target.closest('[data-poster]')) sharePoster();
   });
 
-  $('#lock-btn').addEventListener('click', openLockSheet);
-  $('#lock-submit').addEventListener('click', tryUnlock);
-  $('#lock-input').addEventListener('keydown', (event) => {
+  on('#lock-btn', 'click', openLockSheet);
+  on('#lock-submit', 'click', tryUnlock);
+  on('#lock-input', 'keydown', (event) => {
     if (event.key === 'Enter') tryUnlock();
   });
 
-  $('#checkin-moods').addEventListener('click', (event) => {
+  on('#checkin-moods', 'click', (event) => {
     const button = event.target.closest('[data-checkin]');
     if (!button) return;
     state.checkins = state.checkins || {};
@@ -2595,14 +2638,14 @@ function wire() {
     renderCheckin();
   });
 
-  $('#flashback').addEventListener('click', (event) => {
+  on('#flashback', 'click', (event) => {
     const button = event.target.closest('[data-flashback]');
     if (!button) return;
     const memory = state.memories.find((item) => item.id === button.dataset.flashback);
     if (memory) openMemoryDetail(memory);
   });
 
-  $('#accent-switch').addEventListener('click', (event) => {
+  on('#accent-switch', 'click', (event) => {
     const button = event.target.closest('[data-accent-value]');
     if (!button) return;
     state.accent = button.dataset.accentValue;
@@ -2611,7 +2654,7 @@ function wire() {
     $$('#accent-switch button').forEach((node) => node.classList.toggle('is-active', node === button));
   });
 
-  $('#sync-body').addEventListener('click', (event) => {
+  on('#sync-body', 'click', (event) => {
     const button = event.target.closest('[data-sync]');
     if (!button) return;
     const action = button.dataset.sync;
