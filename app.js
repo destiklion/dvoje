@@ -44,6 +44,11 @@ const MOODS = ['🥰', '😂', '🌅', '🍕', '🎬', '✈️', '🌙', '✨', 
 const DATE_EMOJI = ['🎂', '💍', '✈️', '🎓', '🏠', '🎄', '🌷', '🎉', '🐾', '❤️', '🍽️', '🎶'];
 const DEFAULT_MOOD = '✨';
 
+const SYNC_DEFAULTS = {
+  url: 'https://bvoyxvpuozhqgicwhyvo.supabase.co',
+  key: 'sb_publishable_2v6wOG4DUXHkQCKbp56qoQ_Bucj5DWC',
+};
+
 const COMPLIMENTS = [
   'Ты — моя любимая привычка.',
   'С тобой даже обычный вторник становится событием.',
@@ -1222,11 +1227,11 @@ function saveQuiet() {
 
 function makeSyncCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = new Uint8Array(20);
+  const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
   let code = '';
   for (const byte of bytes) code += alphabet[byte % alphabet.length];
-  return code.match(/.{1,5}/g).join('-');
+  return code.match(/.{1,4}/g).join('-');
 }
 
 function stableStringify(value) {
@@ -1500,16 +1505,22 @@ function renderSync() {
 
 function openSyncSetup(prefill) {
   const config = prefill || state.sync || {};
-  const code = config.code || makeSyncCode();
+  const code = config.code || '';
+  const hasDefaults = Boolean(SYNC_DEFAULTS.url && SYNC_DEFAULTS.key);
   const wrap = document.createElement('div');
   wrap.innerHTML = j(
     '<h2>Синхронизация</h2>',
-    '<p class="sheet-sub">Один раз настраиваем облако — дальше всё само, с двух телефонов.</p>',
+    '<p class="sheet-sub">',
+    hasDefaults ? 'Облако уже настроено. Введите код пары — он одинаковый на обоих телефонах.' : 'Введите данные проекта Supabase и код пары.',
+    '</p>',
     '<form class="form" novalidate>',
-    '<label class="field"><span>Project URL</span><input name="url" placeholder="https://xxxx.supabase.co" inputmode="url" autocapitalize="off" spellcheck="false" value="', esc(config.url || ''), '"></label>',
-    '<label class="field"><span>anon public key</span><input name="key" placeholder="eyJhbGciOi…" autocapitalize="off" spellcheck="false" value="', esc(config.key || ''), '"></label>',
-    '<label class="field"><span>Код пары</span><input name="code" maxlength="40" autocapitalize="off" spellcheck="false" value="', esc(code), '"></label>',
-    '<p class="micro">Код — это пароль от вашей комнаты. Оставьте этот или придумайте свой: латиница, цифры и дефис.</p>',
+    '<label class="field"><span>Код пары</span><input name="code" maxlength="40" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Например, K7M2-9QXA-4TWD" value="', esc(code), '"></label>',
+    '<p class="micro">Код — это пароль от вашей комнаты. Придумайте свой или возьмите готовый.</p>',
+    '<details class="advanced"', hasDefaults ? '' : ' open', '>',
+    '<summary>Другое облако</summary>',
+    '<label class="field"><span>Project URL</span><input name="url" placeholder="https://xxxx.supabase.co" inputmode="url" autocapitalize="off" spellcheck="false" value="', esc(config.url && !hasDefaults ? config.url : ''), '"></label>',
+    '<label class="field"><span>anon public key</span><input name="key" placeholder="eyJhbGciOi…" autocapitalize="off" spellcheck="false" value="', esc(config.key && !hasDefaults ? config.key : ''), '"></label>',
+    '</details>',
     '<button class="btn btn-primary" type="submit">Подключить</button>',
     '<button class="btn btn-ghost" type="button" data-help>Как настроить Supabase</button>',
     '<button class="link" type="button" data-cancel>Отмена</button>',
@@ -1522,19 +1533,22 @@ function openSyncSetup(prefill) {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(form);
-    const url = String(data.get('url') || '').trim().replace(/\/+$/, '');
-    const key = String(data.get('key') || '').trim();
     const codeValue = String(data.get('code') || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    const customUrl = String(data.get('url') || '').trim().replace(/\/+$/, '');
+    const customKey = String(data.get('key') || '').trim();
+    const url = customUrl || SYNC_DEFAULTS.url || '';
+    const key = customKey || SYNC_DEFAULTS.key || '';
+    if (codeValue.length < 6) {
+      toast('Введите код пары');
+      form.querySelector('[name="code"]').focus();
+      return;
+    }
     if (!/^https?:\/\//i.test(url)) {
       toast('Ссылка проекта должна начинаться с https://');
       return;
     }
     if (key.length < 30) {
       toast('Вставьте anon public key целиком');
-      return;
-    }
-    if (codeValue.length < 6) {
-      toast('Код пары слишком короткий');
       return;
     }
     state.sync = {
@@ -1737,6 +1751,8 @@ function wire() {
   });
 
   $('#compliment-next').addEventListener('click', nextCompliment);
+
+  $('#welcome-sync').addEventListener('click', () => openSyncSetup());
 
   $('#home-memories').addEventListener('click', (event) => {
     if (event.target.closest('[data-add-memory]')) {
