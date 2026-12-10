@@ -1743,3 +1743,88 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
   .pickme-btn span { display: none; }
   .pickme-btn { width: 32px; padding: 0; justify-content: center; }
 }
+
+/* ---------- motion & sound polish ---------- */
+
+.view > * {
+  animation: softUp 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.view > *:nth-child(2) { animation-delay: 0.02s; }
+.view > *:nth-child(3) { animation-delay: 0.04s; }
+.view > *:nth-child(4) { animation-delay: 0.06s; }
+.view > *:nth-child(5) { animation-delay: 0.08s; }
+.view > *:nth-child(6) { animation-delay: 0.1s; }
+.view > *:nth-child(7) { animation-delay: 0.12s; }
+.view > *:nth-child(8) { animation-delay: 0.14s; }
+
+@keyframes softUp {
+  from { opacity: 0; transform: translateY(9px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.counter, .memory, .mini, .date-row, .wish-row, .flashback-card, .stat {
+  transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.counter:hover, .memory:hover, .mini:hover, .date-row:hover {
+  transform: translateY(-1px);
+}
+
+.tab svg { transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.tab.is-active svg { transform: translateY(-1px) scale(1.07); }
+
+.mood, .reaction, .check, .icon-btn { transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease; }
+
+.mood.is-active { animation: pop 0.26s ease; }
+
+.reaction:active, .check:active, .icon-btn:active { transform: scale(0.9); }
+
+@keyframes pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+
+.hero { background-size: 150% 150%; }
+
+.theme-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 18%, #ff9ed2 0%, #ffd9ec 45%, transparent 75%);
+  animation: flash 0.75s ease forwards;
+}
+
+@keyframes flash {
+  0% { opacity: 0; }
+  22% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+.burst-heart {
+  position: fixed;
+  z-index: 160;
+  pointer-events: none;
+  font-size: 18px;
+  animation: burstUp 1s ease-out forwards;
+}
+
+@keyframes burstUp {
+  0% { opacity: 1; transform: translate(-50%, 0) scale(0.6); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), -90px) scale(1.25); }
+}
+
+.wish-row.done .check { animation: pop 0.3s ease; }
+
+.btn { transition: transform 0.15s ease, box-shadow 0.2s ease, background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .view > * { animation: none !important; }
+  .theme-flash, .burst-heart { display: none !important; }
+}
+
+@media (hover: none) {
+  .counter:hover, .memory:hover, .mini:hover, .date-row:hover { transform: none; }
+}

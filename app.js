@@ -1,6 +1,103 @@
 const STORE = 'dvoje.v1';
 const APP_VERSION = '2026.12.10';
 
+let audioContext = null;
+
+function ensureAudio() {
+  try {
+    if (!audioContext) {
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return null;
+      audioContext = new Ctor();
+    }
+    if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+    return audioContext;
+  } catch (error) {
+    return null;
+  }
+}
+
+function tone(freq, endFreq, duration, type, volume, delay) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const start = ctx.currentTime + (delay || 0);
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type || 'sine';
+  osc.frequency.setValueAtTime(freq, start);
+  if (endFreq && endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(endFreq, start + duration);
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(volume || 0.04, start + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + duration + 0.03);
+}
+
+function playSound(name) {
+  if (!state.sound) return;
+  if (!ensureAudio()) return;
+  switch (name) {
+    case 'tap':
+      tone(540, 380, 0.09, 'sine', 0.045);
+      break;
+    case 'love':
+      tone(660, 520, 0.12, 'triangle', 0.05);
+      tone(880, 700, 0.12, 'sine', 0.03, 0.05);
+      break;
+    case 'poop':
+      tone(180, 90, 0.2, 'sine', 0.06);
+      tone(120, 70, 0.16, 'triangle', 0.03, 0.05);
+      break;
+    case 'sparkle':
+      [880, 1174, 1568].forEach((freq, index) => tone(freq, freq, 0.14, 'sine', 0.035, index * 0.05));
+      break;
+    case 'success':
+      [523, 659, 784].forEach((freq, index) => tone(freq, freq, 0.14, 'sine', 0.04, index * 0.07));
+      break;
+    case 'error':
+      tone(240, 160, 0.2, 'sawtooth', 0.03);
+      break;
+    case 'delete':
+      tone(300, 180, 0.16, 'triangle', 0.035);
+      break;
+    case 'pop':
+      tone(420, 640, 0.07, 'sine', 0.04);
+      break;
+    case 'tick':
+      tone(320, 280, 0.045, 'sine', 0.018);
+      break;
+    case 'unlock':
+      [392, 523, 659].forEach((freq, index) => tone(freq, freq, 0.12, 'sine', 0.04, index * 0.06));
+      break;
+    default:
+      break;
+  }
+}
+
+function themeFlash() {
+  const flash = document.createElement('div');
+  flash.className = 'theme-flash';
+  document.body.appendChild(flash);
+  setTimeout(() => flash.remove(), 800);
+}
+
+function burstHearts(button, emoji, count) {
+  const rect = button.getBoundingClientRect();
+  for (let i = 0; i < count; i += 1) {
+    const heart = document.createElement('span');
+    heart.className = 'burst-heart';
+    heart.textContent = emoji;
+    heart.style.left = rect.left + rect.width / 2 + 'px';
+    heart.style.top = rect.top + rect.height / 2 + 'px';
+    heart.style.setProperty('--dx', Math.round(Math.random() * 120 - 60) + 'px');
+    heart.style.animationDelay = i * 35 + 'ms';
+    document.body.appendChild(heart);
+    setTimeout(() => heart.remove(), 1300);
+  }
+}
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const on = (selector, event, handler) => {
@@ -137,6 +234,7 @@ function blankState() {
     start: '',
     theme: 'auto',
     accent: 'rose',
+    sound: true,
     kawaii: false,
     poop: { count: 0, startedAt: 0 },
     deviceId: uid(),
@@ -197,6 +295,7 @@ function normalize(raw) {
     deviceId,
     theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
     accent: ['rose', 'lilac', 'ocean'].includes(raw.accent) ? raw.accent : 'rose',
+    sound: raw.sound !== false,
     kawaii: Boolean(raw.kawaii),
     poop: { count: Number(raw.poop && raw.poop.count) || 0, startedAt: Number(raw.poop && raw.poop.startedAt) || 0 },
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
@@ -622,6 +721,7 @@ async function tryUnlock() {
   const hash = await hashCode(code, lockConfig.salt);
   if (hash === lockConfig.hash) {
     unlocked = true;
+    playSound('unlock');
     localStorage.setItem(LOCK_REMEMBER_KEY, String(Date.now() + LOCK_REMEMBER_MS));
     $('#lock').hidden = true;
     $('#lock-error').textContent = '';
@@ -629,6 +729,7 @@ async function tryUnlock() {
     return;
   }
   $('#lock-error').textContent = 'Неверный код';
+  playSound('error');
   const card = $('.lock-card');
   card.classList.remove('shake');
   void card.offsetWidth;
@@ -793,6 +894,8 @@ function addPoop(button) {
   state.poop = poop;
   saveQuiet();
   renderPoop();
+  playSound('poop');
+  if (navigator.vibrate) navigator.vibrate(15);
   poopBurst(button);
 }
 
@@ -801,6 +904,14 @@ function toggleKawaii() {
   saveQuiet();
   applyTheme();
   renderChrome();
+  if (state.kawaii) {
+    themeFlash();
+    const button = $('#pickme');
+    if (button) burstHearts(button, '💖', 9);
+    playSound('sparkle');
+  } else {
+    playSound('tick');
+  }
   toast(state.kawaii ? 'Pick me! 💖' : 'Обычный стиль');
 }
 
@@ -1311,6 +1422,8 @@ function renderUs() {
   $$('#accent-switch button').forEach((button) => {
     button.classList.toggle('is-active', button.dataset.accentValue === state.accent);
   });
+  const soundBtn = $('#sound-btn');
+  if (soundBtn) soundBtn.textContent = state.sound ? 'Включены' : 'Выключены';
   const lockStatus = $('#lock-status');
   if (lockStatus) {
     lockStatus.textContent = lockConfig
@@ -1549,6 +1662,7 @@ function openMemorySheet(memory) {
     save();
     closeSheet();
     renderAll();
+    playSound('success');
     toast(editing ? 'Воспоминание обновлено' : 'Сохранено в вашу историю');
     if (hasPhoto && state.sync.enabled) {
       uploadPendingPhotos()
@@ -1592,6 +1706,7 @@ function openLockedDetail(memory) {
         await delPhoto(memory.id);
         closeSheet();
         renderAll();
+        playSound('delete');
         toast('Капсула удалена');
       },
     });
@@ -1630,6 +1745,7 @@ function openMemoryDetail(memory) {
       target.reactions[state.deviceId] = target.reactions[state.deviceId] === emoji ? '' : emoji;
       target.updatedAt = Date.now();
       save();
+      playSound('pop');
       reactionBox.innerHTML = reactionButtonsMarkup(target);
       renderFeed();
       renderHome();
@@ -1653,6 +1769,7 @@ function openMemoryDetail(memory) {
         await delPhoto(memory.id);
         closeSheet();
         renderAll();
+        playSound('delete');
         toast('Воспоминание удалено');
       },
     });
@@ -1927,6 +2044,7 @@ function bumpCounter(key, button) {
   state.counters[state.deviceId][key] = (state.counters[state.deviceId][key] || 0) + 1;
   const total = counterTotal(key);
   save();
+  playSound(key === 'love' ? 'love' : 'tap');
   const value = $('[data-count="' + key + '"]');
   if (value) value.textContent = numberFmt.format(total);
 
@@ -2636,6 +2754,7 @@ function boot() {
 }
 
 function switchTab(tab) {
+  playSound('tick');
   $$('.tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
   $$('.view').forEach((view) => {
     view.hidden = view.dataset.view !== tab;
@@ -2841,6 +2960,7 @@ function wire() {
     }
     const price = Math.max(0, Math.min(9999999, Number(priceInput && priceInput.value) || 0));
     state.wishes.push({ id: uid(), title: title.slice(0, 80), price, done: false, updatedAt: Date.now() });
+    playSound('pop');
     if (titleInput) titleInput.value = '';
     if (priceInput) priceInput.value = '';
     save();
@@ -2855,6 +2975,7 @@ function wire() {
         wish.done = !wish.done;
         wish.updatedAt = Date.now();
         save();
+        playSound('tick');
         renderWishes();
       }
       return;
@@ -2866,8 +2987,19 @@ function wire() {
         wish.deleted = true;
         wish.updatedAt = Date.now();
         save();
+        playSound('delete');
         renderWishes();
       }
+    }
+  });
+
+  on('#sound-btn', 'click', () => {
+    state.sound = !state.sound;
+    saveQuiet();
+    renderUs();
+    if (state.sound) {
+      ensureAudio();
+      playSound('sparkle');
     }
   });
 
@@ -2887,6 +3019,7 @@ function wire() {
     state.checkins = state.checkins || {};
     state.checkins[state.deviceId] = { date: iso(), mood: button.dataset.checkin };
     save();
+    playSound('pop');
     renderCheckin();
   });
 
@@ -2919,6 +3052,9 @@ function wire() {
     else if (action === 'off') openSyncDisconnect();
   });
 }
+
+document.addEventListener('pointerdown', () => ensureAudio(), { once: true, passive: true });
+document.addEventListener('keydown', () => ensureAudio(), { once: true });
 
 applyTheme();
 wire();
