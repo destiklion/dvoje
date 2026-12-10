@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>Двое — наше приложение</title>
+<meta name="description" content="Маленькое приложение для двоих: дни вместе, воспоминания, важные даты и планы.">
+<meta name="theme-color" content="#FBF6F2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Двое">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+<script>
+  try {
+    var raw = localStorage.getItem('dvoje.v1');
+    var theme = raw ? (JSON.parse(raw).theme || 'auto') : 'auto';
+    var dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="ambient" aria-hidden="true"></div>
+
+<section id="welcome" class="welcome" hidden>
+  <div class="welcome-card">
+    <div class="brand brand-lg"><span class="brand-dot" aria-hidden="true">♥</span> Двое</div>
+    <h1 class="welcome-title">Маленькое приложение<br>для вас двоих</h1>
+    <p class="welcome-lead">Дни вместе, воспоминания, важные даты и планы — в одном месте. Всё хранится только на этом телефоне.</p>
+    <form id="welcome-form" class="form" autocomplete="off">
+      <label class="field">
+        <span>Как тебя зовут</span>
+        <input id="w-me" name="me" placeholder="Например, Аня" maxlength="24" required>
+      </label>
+      <label class="field">
+        <span>Имя второй половинки</span>
+        <input id="w-partner" name="partner" placeholder="Например, Максим" maxlength="24" required>
+      </label>
+      <label class="field">
+        <span>Когда вы начали встречаться</span>
+        <input id="w-start" name="start" type="date" required>
+      </label>
+      <button class="btn btn-primary" type="submit">Начать нашу историю</button>
+    </form>
+    <p class="fine">Без регистрации и без доступа в интернет.</p>
+  </div>
+</section>
+
+<div id="main" hidden>
+  <header class="topbar">
+    <div class="brand"><span class="brand-dot" aria-hidden="true">♥</span> Двое</div>
+    <div class="avatars" aria-hidden="true">
+      <span class="avatar" id="av-me">?</span>
+      <span class="avatar avatar-alt" id="av-partner">?</span>
+    </div>
+  </header>
+
+  <main class="views">
+    <section class="view" id="view-today" data-view="today">
+      <div class="greeting">
+        <p class="hello" id="hello">Привет</p>
+        <p class="today-label" id="today-label"></p>
+      </div>
+
+      <article class="hero">
+        <div class="hero-glow" aria-hidden="true"></div>
+        <p class="hero-names" id="hero-names"></p>
+        <p class="hero-number"><span id="days-count">0</span></p>
+        <p class="hero-caption">дней вместе</p>
+        <div class="hero-foot">
+          <span id="hero-breakdown"></span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span id="hero-next"></span>
+        </div>
+      </article>
+
+      <div class="section-head">
+        <h2>Нежность</h2>
+        <span class="hint">нажми, чтобы добавить</span>
+      </div>
+      <div class="counters" id="counters">
+        <button class="counter" data-counter="hug" type="button">
+          <span class="counter-emoji">🤗</span>
+          <span class="counter-value" data-count="hug">0</span>
+          <span class="counter-label">обнимашки</span>
+        </button>
+        <button class="counter" data-counter="kiss" type="button">
+          <span class="counter-emoji">💋</span>
+          <span class="counter-value" data-count="kiss">0</span>
+          <span class="counter-label">поцелуи</span>
+        </button>
+        <button class="counter" data-counter="love" type="button">
+          <span class="counter-emoji">❤️</span>
+          <span class="counter-value" data-count="love">0</span>
+          <span class="counter-label">«люблю»</span>
+        </button>
+      </div>
+
+      <article class="card compliment">
+        <div class="card-top">
+          <span class="eyebrow">Комплимент дня</span>
+          <button class="link" id="compliment-next" type="button">другой</button>
+        </div>
+        <p id="compliment-text"></p>
+      </article>
+
+      <div id="next-event"></div>
+
+      <div class="section-head">
+        <h2>Последние воспоминания</h2>
+        <button class="link" data-goto="feed" type="button">все</button>
+      </div>
+      <div id="home-memories" class="mini-list"></div>
+    </section>
+
+    <section class="view" id="view-feed" data-view="feed" hidden>
+      <div class="view-head">
+        <h1>Воспоминания</h1>
+        <button class="icon-btn" id="add-memory" aria-label="Добавить воспоминание" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <p class="view-sub" id="feed-sub"></p>
+      <div id="feed-list" class="feed"></div>
+      <div id="feed-empty" class="empty" hidden>
+        <div class="empty-heart" aria-hidden="true">♥</div>
+        <p>Здесь появятся ваши моменты.</p>
+        <button class="btn btn-soft" type="button" id="add-memory-2">Добавить первое воспоминание</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-dates" data-view="dates" hidden>
+      <div class="view-head">
+        <h1>Даты</h1>
+        <button class="icon-btn" id="add-date" aria-label="Добавить дату" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <p class="view-sub">Самое важное — всегда на виду.</p>
+      <div id="anniversary" class="anniversary-card"></div>
+      <div id="dates-list" class="date-list"></div>
+      <button class="btn btn-ghost" id="add-date-2" type="button">Добавить дату</button>
+    </section>
+
+    <section class="view" id="view-us" data-view="us" hidden>
+      <div class="view-head"><h1>Мы</h1></div>
+      <p class="view-sub" id="us-sub"></p>
+
+      <div class="stats" id="stats"></div>
+
+      <article class="card plans">
+        <div class="card-top">
+          <h2>Наши планы</h2>
+          <span class="badge" id="plans-progress">0 / 0</span>
+        </div>
+        <ul id="plans-list" class="plans-list"></ul>
+        <form id="plan-form" class="inline-form">
+          <input id="plan-input" placeholder="Например, увидеть океан" maxlength="80" aria-label="Новый план">
+          <button class="icon-btn small" type="submit" aria-label="Добавить план">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </form>
+      </article>
+
+      <article class="card settings">
+        <h2>Настройки</h2>
+        <div class="row">
+          <span>Твоё имя</span>
+          <input id="set-me" maxlength="24" aria-label="Твоё имя">
+        </div>
+        <div class="row">
+          <span>Вторая половинка</span>
+          <input id="set-partner" maxlength="24" aria-label="Имя второй половинки">
+        </div>
+        <div class="row">
+          <span>Дата начала</span>
+          <input id="set-start" type="date" aria-label="Дата начала отношений">
+        </div>
+        <div class="row column">
+          <span>Тема</span>
+          <div class="segmented" id="theme-switch" role="group" aria-label="Тема оформления">
+            <button type="button" data-theme-value="auto">Авто</button>
+            <button type="button" data-theme-value="light">Светлая</button>
+            <button type="button" data-theme-value="dark">Тёмная</button>
+          </div>
+        </div>
+        <div class="row column">
+          <span>Данные</span>
+          <div class="actions">
+            <button class="btn btn-soft small" id="export-btn" type="button">Скачать копию</button>
+            <button class="btn btn-soft small" id="import-btn" type="button">Загрузить копию</button>
+            <button class="btn btn-soft small" id="share-btn" type="button">Поделиться профилем</button>
+          </div>
+          <input type="file" id="import-file" accept="application/json,.json" hidden>
+          <p class="micro">Профиль — только имена и дата начала. Воспоминания и фото не отправляются.</p>
+        </div>
+        <button class="danger-link" id="reset-btn" type="button">Стереть все данные</button>
+      </article>
+
+      <footer class="footer">Сделано с любовью · данные хранятся только у вас</footer>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Разделы">
+    <button class="tab is-active" data-tab="today" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.7 12 3l9 7.7V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      <span>Сегодня</span>
+    </button>
+    <button class="tab" data-tab="feed" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="m4 17 4.5-4.5 3 3L16 11l4 4"/></svg>
+      <span>Лента</span>
+    </button>
+    <button class="tab" data-tab="dates" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+      <span>Даты</span>
+    </button>
+    <button class="tab" data-tab="us" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 15c2.2 0 4 1.5 4.5 4"/></svg>
+      <span>Мы</span>
+    </button>
+  </nav>
+</div>
+
+<div id="sheet-root"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

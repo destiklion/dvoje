@@ -1,0 +1,1341 @@
+const STORE = 'dvoje.v1';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const j = (...parts) => parts.flat(Infinity).join('');
+
+const pad = (n) => String(n).padStart(2, '0');
+const iso = (d = new Date()) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const parseISO = (s) => {
+  const parts = String(s).split('-').map(Number);
+  return new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
+};
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const daysBetween = (a, b) => Math.round((startOfDay(b) - startOfDay(a)) / 86400000);
+const uid = () =>
+  crypto.randomUUID ? crypto.randomUUID() : 'id-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+const numberFmt = new Intl.NumberFormat('ru-RU');
+const dateShort = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
+const dateFull = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+const weekdayFmt = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+const formatFull = (date) => dateFull.format(date).replace(' г.', '');
+
+const esc = (value = '') =>
+  String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+function plural(n, forms) {
+  const abs = Math.abs(n);
+  const n10 = abs % 10;
+  const n100 = abs % 100;
+  let word = forms[2];
+  if (n10 === 1 && n100 !== 11) word = forms[0];
+  else if (n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20)) word = forms[1];
+  return numberFmt.format(n) + ' ' + word;
+}
+
+const COUNTERS = {
+  hug: { emoji: '🤗', label: 'обнимашки' },
+  kiss: { emoji: '💋', label: 'поцелуи' },
+  love: { emoji: '❤️', label: '«люблю»' },
+};
+
+const MOODS = ['🥰', '😂', '🌅', '🍕', '🎬', '✈️', '🌙', '✨', '🏡', '🎁'];
+const DATE_EMOJI = ['🎂', '💍', '✈️', '🎓', '🏠', '🎄', '🌷', '🎉', '🐾', '❤️', '🍽️', '🎶'];
+const DEFAULT_MOOD = '✨';
+
+const COMPLIMENTS = [
+  'Ты — моя любимая привычка.',
+  'С тобой даже обычный вторник становится событием.',
+  'Мне нравится, как звучит твой смех.',
+  'Я выбирал бы тебя в каждой версии этой жизни.',
+  'Ты делаешь мир тише и теплее одновременно.',
+  'Мне хорошо просто от того, что ты рядом.',
+  'Твои сообщения я перечитываю.',
+  'Ты — лучшее, что случилось со мной без плана.',
+  'С тобой я дома, где бы мы ни были.',
+  'Мне нравится, как ты рассказываешь о том, что любишь.',
+  'Ты умеешь быть нежностью и штормом сразу.',
+  'Я скучаю даже по твоим паузам.',
+  'Ты — причина, по которой я улыбаюсь в телефон.',
+  'Мне нравится твой вкус во всём: от музыки до людей.',
+  'Рядом с тобой я становлюсь спокойнее и смелее.',
+  'Ты — мой любимый человек и лучший собеседник.',
+  'Я бы всё равно выбрал этот день, если бы прожил его снова.',
+  'Твоя очередь выбирать фильм — и это тоже про любовь.',
+  'Ты красивая даже в 7 утра и без кофе.',
+  'Мне нравится, что мы можем молчать вместе.',
+  'Ты — моя самая тёплая мысль перед сном.',
+  'Спасибо, что ты есть. Просто так.',
+  'Ты — тот человек, которому хочется рассказать всё первым.',
+  'Мне нравится, как ты держишь мою руку.',
+  'Ты — моё «наконец-то».',
+  'В тебе столько света, что хватает на двоих.',
+  'Ты делаешь меня лучше без просьб и лекций.',
+  'С тобой хочется строить планы и не бояться.',
+  'Ты — моя любимая часть каждого дня.',
+  'Мне нравится, что у нас всё по-настоящему.',
+];
+
+function blankState() {
+  return {
+    version: 1,
+    me: '',
+    partner: '',
+    start: '',
+    theme: 'auto',
+    counters: { hug: 0, kiss: 0, love: 0 },
+    memories: [],
+    dates: [],
+    plans: [],
+    day: { date: '', compliment: 0 },
+    createdAt: Date.now(),
+  };
+}
+
+function normalize(raw) {
+  const base = blankState();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    ...base,
+    ...raw,
+    theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
+    counters: { ...base.counters, ...(raw.counters || {}) },
+    memories: Array.isArray(raw.memories) ? raw.memories : [],
+    dates: Array.isArray(raw.dates) ? raw.dates : [],
+    plans: Array.isArray(raw.plans) ? raw.plans : [],
+    day: { ...base.day, ...(raw.day || {}) },
+  };
+}
+
+let state;
+try {
+  state = normalize(JSON.parse(localStorage.getItem(STORE) || 'null'));
+} catch (error) {
+  state = blankState();
+}
+
+const hasProfile = () => Boolean(state.me && state.partner && state.start);
+
+function save() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify(state));
+  } catch (error) {
+    toast('Не удалось сохранить данные');
+  }
+}
+
+/* ---------------- photos (IndexedDB) ---------------- */
+
+const photoCache = new Map();
+let dbPromise = null;
+
+function openDB() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open('dvoje', 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('photos')) request.result.createObjectStore('photos');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    }).catch(() => null);
+  }
+  return dbPromise;
+}
+
+async function withPhotoStore(mode, run) {
+  const db = await openDB();
+  if (!db) return null;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('photos', mode);
+    const request = run(tx.objectStore('photos'));
+    request.onsuccess = () => resolve(request.result === undefined ? null : request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+const putPhoto = (id, dataUrl) => withPhotoStore('readwrite', (store) => store.put(dataUrl, id));
+const getPhoto = async (id) => {
+  if (photoCache.has(id)) return photoCache.get(id);
+  try {
+    const value = await withPhotoStore('readonly', (store) => store.get(id));
+    if (value) photoCache.set(id, value);
+    return value || null;
+  } catch (error) {
+    return null;
+  }
+};
+const delPhoto = (id) => {
+  photoCache.delete(id);
+  return withPhotoStore('readwrite', (store) => store.delete(id)).catch(() => null);
+};
+
+async function hydratePhotos(root = document) {
+  const images = $$('img[data-photo]', root).filter((img) => !img.dataset.loaded);
+  for (const img of images) {
+    const url = await getPhoto(img.dataset.photo);
+    if (url) {
+      img.src = url;
+      img.dataset.loaded = '1';
+    } else {
+      img.remove();
+    }
+  }
+}
+
+async function compressImage(file, maxSide = 1400, quality = 0.82) {
+  let source;
+  try {
+    source = await createImageBitmap(file);
+  } catch (error) {
+    source = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = reject;
+      image.src = URL.createObjectURL(file);
+    });
+  }
+  const width = source.width || source.naturalWidth;
+  const height = source.height || source.naturalHeight;
+  const scale = Math.min(1, maxSide / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  if (source.close) source.close();
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+/* ---------------- theme ---------------- */
+
+const themeMedia = matchMedia('(prefers-color-scheme: dark)');
+
+function applyTheme() {
+  const dark = state.theme === 'dark' || (state.theme === 'auto' && themeMedia.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = dark ? '#120D11' : '#FBF6F2';
+}
+
+themeMedia.addEventListener('change', applyTheme);
+
+/* ---------------- dates math ---------------- */
+
+function anniversaryNext() {
+  if (!state.start) return null;
+  const start = parseISO(state.start);
+  const today = startOfDay(new Date());
+  let year = today.getFullYear();
+  let date = new Date(year, start.getMonth(), start.getDate());
+  if (date < today) {
+    year += 1;
+    date = new Date(year, start.getMonth(), start.getDate());
+  }
+  return {
+    kind: 'anniversary',
+    emoji: '💞',
+    title: 'Годовщина',
+    date,
+    days: daysBetween(today, date),
+    years: year - start.getFullYear(),
+  };
+}
+
+function nextOccurrence(item) {
+  if (!item.date) return null;
+  const base = parseISO(item.date);
+  const today = startOfDay(new Date());
+  if (!item.yearly) {
+    if (base < today) return null;
+    return { date: base, days: daysBetween(today, base) };
+  }
+  let date = new Date(today.getFullYear(), base.getMonth(), base.getDate());
+  if (date < today) date = new Date(today.getFullYear() + 1, base.getMonth(), base.getDate());
+  return { date, days: daysBetween(today, date) };
+}
+
+function upcomingDates() {
+  return state.dates
+    .map((item) => {
+      const occurrence = nextOccurrence(item);
+      return occurrence ? { ...item, ...occurrence } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.days - b.days);
+}
+
+function nextEvent() {
+  const events = [];
+  const anniversary = anniversaryNext();
+  if (anniversary) events.push(anniversary);
+  events.push(...upcomingDates());
+  events.sort((a, b) => a.days - b.days);
+  return events[0] || null;
+}
+
+function daysChip(days) {
+  if (days === 0) return 'сегодня';
+  if (days === 1) return 'завтра';
+  return 'через ' + plural(days, ['день', 'дня', 'дней']);
+}
+
+function breakdownText() {
+  if (!state.start) return '';
+  const start = parseISO(state.start);
+  const today = startOfDay(new Date());
+  let years = today.getFullYear() - start.getFullYear();
+  let months = today.getMonth() - start.getMonth();
+  let days = today.getDate() - start.getDate();
+  if (days < 0) {
+    months -= 1;
+    const prevMonthDays = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+    days += prevMonthDays;
+  }
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+  const parts = [];
+  if (years > 0) parts.push(plural(years, ['год', 'года', 'лет']));
+  if (months > 0) parts.push(plural(months, ['месяц', 'месяца', 'месяцев']));
+  if (days > 0 || parts.length === 0) parts.push(plural(days, ['день', 'дня', 'дней']));
+  return parts.join(' и ');
+}
+
+function daysTogether() {
+  if (!state.start) return 0;
+  return Math.max(0, daysBetween(parseISO(state.start), new Date()) + 1);
+}
+
+/* ---------------- greeting & compliment ---------------- */
+
+function greeting() {
+  const hour = new Date().getHours();
+  let text = 'Добрый вечер';
+  if (hour >= 5 && hour < 12) text = 'Доброе утро';
+  else if (hour >= 12 && hour < 18) text = 'Добрый день';
+  else if (hour >= 0 && hour < 5) text = 'Доброй ночи';
+  return text + ', ' + state.me;
+}
+
+function currentCompliment() {
+  const today = iso();
+  if (state.day.date !== today) {
+    state.day = { date: today, compliment: Math.floor(Math.random() * COMPLIMENTS.length) };
+    save();
+  }
+  return COMPLIMENTS[state.day.compliment % COMPLIMENTS.length];
+}
+
+function nextCompliment() {
+  let index = state.day.compliment;
+  while (index === state.day.compliment) index = Math.floor(Math.random() * COMPLIMENTS.length);
+  state.day.compliment = index;
+  save();
+  $('#compliment-text').textContent = currentCompliment();
+}
+
+/* ---------------- toast ---------------- */
+
+let toastTimer = null;
+
+function toast(message) {
+  const node = $('#toast');
+  node.textContent = message;
+  node.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.classList.remove('show'), 2200);
+}
+
+/* ---------------- rendering ---------------- */
+
+let heroAnimated = false;
+
+function animateNumber(node, value) {
+  if (heroAnimated || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    node.textContent = numberFmt.format(value);
+    return;
+  }
+  heroAnimated = true;
+  const started = performance.now();
+  const duration = 900;
+  const frame = (now) => {
+    const progress = Math.min(1, (now - started) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    node.textContent = numberFmt.format(Math.round(value * eased));
+    if (progress < 1) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+function initials(name) {
+  return (name || '?').trim().charAt(0).toUpperCase() || '?';
+}
+
+function formatMemoryDate(value) {
+  if (!value) return '';
+  const date = parseISO(value);
+  const now = new Date();
+  return date.getFullYear() === now.getFullYear() ? dateShort.format(date) : formatFull(date);
+}
+
+function renderChrome() {
+  $('#av-me').textContent = initials(state.me);
+  $('#av-partner').textContent = initials(state.partner);
+  document.title = state.me && state.partner ? state.me + ' и ' + state.partner + ' — Двое' : 'Двое — наше приложение';
+}
+
+function renderHome() {
+  $('#hello').textContent = greeting();
+  const todayText = weekdayFmt.format(new Date());
+  $('#today-label').textContent = todayText.charAt(0).toUpperCase() + todayText.slice(1);
+  $('#hero-names').textContent = state.me + ' и ' + state.partner;
+  animateNumber($('#days-count'), daysTogether());
+  $('#hero-breakdown').textContent = breakdownText();
+
+  const anniversary = anniversaryNext();
+  $('#hero-next').textContent = anniversary
+    ? anniversary.days === 0
+      ? 'годовщина сегодня'
+      : 'до годовщины ' + plural(anniversary.days, ['день', 'дня', 'дней'])
+    : '';
+
+  for (const key of Object.keys(COUNTERS)) {
+    const node = $('[data-count="' + key + '"]');
+    if (node) node.textContent = numberFmt.format(state.counters[key] || 0);
+  }
+
+  $('#compliment-text').textContent = currentCompliment();
+
+  const event = nextEvent();
+  const holder = $('#next-event');
+  if (event) {
+    holder.innerHTML = j(
+      '<article class="card next-event">',
+      '<div class="event-emoji" aria-hidden="true">', event.emoji, '</div>',
+      '<div class="event-body">',
+      '<div class="event-title">', esc(event.title), '</div>',
+      '<div class="event-date">', formatFull(event.date),
+      event.kind === 'anniversary' ? ' · ' + plural(event.years, ['год', 'года', 'лет']) + ' вместе' : '',
+      '</div></div>',
+      '<span class="chip">', daysChip(event.days), '</span>',
+      '</article>'
+    );
+  } else {
+    holder.innerHTML = '';
+  }
+
+  const recent = [...state.memories].sort(sortMemories).slice(0, 3);
+  const list = $('#home-memories');
+  if (recent.length) {
+    list.innerHTML = recent.map(miniMemoryMarkup).join('');
+    hydratePhotos(list);
+  } else {
+    list.innerHTML = j(
+      '<button class="card empty-mini" type="button" data-add-memory>',
+      '<span class="empty-mini-emoji" aria-hidden="true">📷</span>',
+      '<span class="empty-mini-body"><b>Добавьте первый момент</b><span>Фото, пара слов — и он останется с вами.</span></span>',
+      '</button>'
+    );
+  }
+}
+
+function sortMemories(a, b) {
+  const byDate = String(b.date || '').localeCompare(String(a.date || ''));
+  if (byDate !== 0) return byDate;
+  return (b.createdAt || 0) - (a.createdAt || 0);
+}
+
+function miniMemoryMarkup(memory) {
+  const thumb = memory.photo
+    ? '<span class="mini-thumb"><img data-photo="' + esc(memory.id) + '" alt=""></span>'
+    : '<span class="mini-thumb" aria-hidden="true">' + (memory.mood || '📷') + '</span>';
+  return j(
+    '<button class="mini" type="button" data-open-memory="', esc(memory.id), '">',
+    thumb,
+    '<span class="mini-body">',
+    '<span class="mini-title">', esc(memory.title), '</span>',
+    '<span class="mini-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</span>',
+    '</span>',
+    '<span class="mini-arrow" aria-hidden="true">›</span>',
+    '</button>'
+  );
+}
+
+function renderFeed() {
+  const list = $('#feed-list');
+  const empty = $('#feed-empty');
+  const memories = [...state.memories].sort(sortMemories);
+  $('#feed-sub').textContent = memories.length
+    ? plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']) + ' в вашей истории'
+    : 'Ваша общая история — пока с чистого листа.';
+  empty.hidden = memories.length > 0;
+  list.hidden = memories.length === 0;
+  list.innerHTML = memories
+    .map((memory) => {
+      const photo = memory.photo ? '<img class="memory-photo" data-photo="' + esc(memory.id) + '" alt="">' : '';
+      const text = memory.text ? '<span class="memory-text">' + esc(memory.text) + '</span>' : '';
+      return j(
+        '<button class="memory" type="button" data-open-memory="', esc(memory.id), '">',
+        photo,
+        '<span class="memory-body">',
+        '<span class="memory-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</span>',
+        '<span class="memory-title">', esc(memory.title), '</span>',
+        text,
+        '</span></button>'
+      );
+    })
+    .join('');
+  hydratePhotos(list);
+}
+
+function renderDates() {
+  const anniversary = anniversaryNext();
+  const card = $('#anniversary');
+  if (anniversary) {
+    card.innerHTML = j(
+      '<div class="event-emoji" aria-hidden="true">', anniversary.emoji, '</div>',
+      '<div class="event-body">',
+      '<div class="event-title">', plural(anniversary.years, ['год', 'года', 'лет']), ' вместе</div>',
+      '<div class="event-date">', formatFull(anniversary.date), '</div>',
+      '</div>',
+      '<span class="chip">', daysChip(anniversary.days), '</span>'
+    );
+  } else {
+    card.innerHTML = j(
+      '<div class="event-body">',
+      '<div class="event-title">Годовщина</div>',
+      '<div class="event-date">Укажите дату начала в настройках</div>',
+      '</div>'
+    );
+  }
+
+  const list = $('#dates-list');
+  list.innerHTML = upcomingDates()
+    .map((item) =>
+      j(
+        '<button class="date-row" type="button" data-edit-date="', esc(item.id), '">',
+        '<span class="event-emoji" aria-hidden="true">', item.emoji || '📅', '</span>',
+        '<span class="event-body">',
+        '<span class="event-title">', esc(item.title), '</span>',
+        '<span class="event-date">', formatFull(item.date), ' · <b class="days">', daysChip(item.days), '</b></span>',
+        '</span>',
+        '<span class="row-chevron" aria-hidden="true">›</span>',
+        '</button>'
+      )
+    )
+    .join('');
+}
+
+function renderUs() {
+  const days = daysTogether();
+  const weeks = Math.floor(days / 7);
+  const hugs = state.counters.hug || 0;
+  const kisses = state.counters.kiss || 0;
+  const stats = [
+    [days, plural(days, ['день', 'дня', 'дней']) + ' вместе'],
+    [weeks, plural(weeks, ['неделя', 'недели', 'недель']) + ' вместе'],
+    [state.memories.length, plural(state.memories.length, ['воспоминание', 'воспоминания', 'воспоминаний'])],
+    [hugs, plural(hugs, ['обнимашка', 'обнимашки', 'обнимашек'])],
+    [kisses, plural(kisses, ['поцелуй', 'поцелуя', 'поцелуев'])],
+    [state.counters.love || 0, '«люблю»'],
+  ];
+  $('#stats').innerHTML = stats
+    .map((stat) => '<div class="stat"><b>' + numberFmt.format(stat[0]) + '</b><span>' + stat[1] + '</span></div>')
+    .join('');
+
+  $('#us-sub').textContent = state.start
+    ? 'Ваша история началась ' + formatFull(parseISO(state.start))
+    : '';
+
+  const done = state.plans.filter((plan) => plan.done).length;
+  $('#plans-progress').textContent = done + ' / ' + state.plans.length;
+  const plans = $('#plans-list');
+  if (state.plans.length) {
+    plans.innerHTML = state.plans
+      .map((plan) =>
+        j(
+          '<li class="', plan.done ? 'done' : '', '" data-plan="', esc(plan.id), '">',
+          '<button class="check" type="button" data-plan-toggle="', esc(plan.id), '" aria-label="',
+          plan.done ? 'Снять отметку' : 'Отметить выполненным', '">✓</button>',
+          '<span class="plan-text">', esc(plan.text), '</span>',
+          '<button class="row-delete" type="button" data-plan-delete="', esc(plan.id), '" aria-label="Удалить план">×</button>',
+          '</li>'
+        )
+      )
+      .join('');
+  } else {
+    plans.innerHTML = '<li class="plans-empty">Пока пусто. Что вы давно хотели сделать вдвоём?</li>';
+  }
+
+  $('#set-me').value = state.me;
+  $('#set-partner').value = state.partner;
+  const startInput = $('#set-start');
+  startInput.value = state.start;
+  startInput.max = iso();
+  $$('#theme-switch button').forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.themeValue === state.theme);
+  });
+}
+
+function renderAll() {
+  renderChrome();
+  renderHome();
+  renderFeed();
+  renderDates();
+  renderUs();
+  hydratePhotos();
+}
+
+/* ---------------- sheets ---------------- */
+
+let lastFocused = null;
+
+function closeSheet() {
+  const root = $('#sheet-root');
+  if (!root.innerHTML) return;
+  root.innerHTML = '';
+  document.body.style.overflow = '';
+  if (lastFocused && lastFocused.focus) lastFocused.focus();
+  lastFocused = null;
+}
+
+function showSheet(content) {
+  closeSheet();
+  lastFocused = document.activeElement;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'sheet-backdrop';
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-modal', 'true');
+  sheet.innerHTML = '<div class="sheet-handle" aria-hidden="true"></div>';
+  sheet.appendChild(content);
+  $('#sheet-root').append(backdrop, sheet);
+  document.body.style.overflow = 'hidden';
+  backdrop.addEventListener('click', closeSheet);
+  const focusable = sheet.querySelector('input, textarea, button');
+  if (focusable && window.matchMedia('(pointer: fine)').matches) {
+    setTimeout(() => focusable.focus(), 60);
+  }
+}
+
+function confirmSheet(options) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>', esc(options.title), '</h2>',
+    '<p class="sheet-sub">', esc(options.text), '</p>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary sheet-danger" type="button" data-confirm>', esc(options.confirmLabel || 'Удалить'), '</button>',
+    '<button class="btn btn-ghost" type="button" data-cancel>', esc(options.cancelLabel || 'Отмена'), '</button>',
+    '</div>'
+  );
+  wrap.querySelector('[data-confirm]').addEventListener('click', () => options.onConfirm());
+  wrap.querySelector('[data-cancel]').addEventListener('click', closeSheet);
+  showSheet(wrap);
+}
+
+function openMemorySheet(memory) {
+  const editing = Boolean(memory);
+  const draft = {
+    mood: memory && memory.mood ? memory.mood : DEFAULT_MOOD,
+    photoData: null,
+    photoKept: Boolean(memory && memory.photo),
+  };
+
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>', editing ? 'Редактировать' : 'Новое воспоминание', '</h2>',
+    '<p class="sheet-sub">',
+    editing ? 'Поправьте детали, если что-то забылось.' : 'Место, день или просто момент, который хочется сохранить.',
+    '</p>',
+    '<form class="form" novalidate>',
+    '<label class="field"><span>Дата</span>',
+    '<input name="date" type="date" required value="', memory ? esc(memory.date) : iso(), '" max="', iso(), '"></label>',
+    '<label class="field"><span>Заголовок</span>',
+    '<input name="title" maxlength="80" required placeholder="Например, первый закат вместе" value="',
+    memory ? esc(memory.title) : '', '"></label>',
+    '<label class="field"><span>Что запомнилось</span>',
+    '<textarea name="text" maxlength="1200" placeholder="Пара строк для памяти...">',
+    memory ? esc(memory.text) : '', '</textarea></label>',
+    '<div class="field"><span>Настроение</span><div class="mood-row" data-moods>',
+    MOODS.map((mood) =>
+      j(
+        '<button class="mood ', mood === draft.mood ? 'is-active' : '', '" type="button" data-mood="', mood,
+        '" aria-label="Настроение ', mood, '" aria-pressed="', String(mood === draft.mood), '">', mood, '</button>'
+      )
+    ),
+    '</div></div>',
+    '<div class="field"><span>Фото</span><div data-photo-area></div></div>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="submit">Сохранить</button>',
+    '<button class="btn btn-ghost" type="button" data-cancel>Отмена</button>',
+    '</div></form>'
+  );
+
+  const form = wrap.querySelector('form');
+  const photoArea = wrap.querySelector('[data-photo-area]');
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'image/*';
+  fileInput.hidden = true;
+  wrap.appendChild(fileInput);
+
+  function renderPhotoArea() {
+    if (draft.photoData) {
+      photoArea.innerHTML = j(
+        '<div class="photo-preview">',
+        '<img src="', draft.photoData, '" alt="Выбранное фото">',
+        '<button class="photo-remove" type="button" data-remove-photo aria-label="Убрать фото">✕</button>',
+        '</div>'
+      );
+      bindRemove();
+    } else if (draft.photoKept && memory) {
+      photoArea.innerHTML = j(
+        '<div class="photo-preview">',
+        '<img data-photo="', esc(memory.id), '" alt="Фото воспоминания">',
+        '<button class="photo-remove" type="button" data-remove-photo aria-label="Убрать фото">✕</button>',
+        '</div>'
+      );
+      hydratePhotos(photoArea);
+      bindRemove();
+    } else {
+      photoArea.innerHTML = j(
+        '<button class="photo-pick" type="button" data-pick>',
+        '<span class="big" aria-hidden="true">🖼️</span>',
+        '<span>Добавить фото</span>',
+        '</button>'
+      );
+      photoArea.querySelector('[data-pick]').addEventListener('click', () => fileInput.click());
+    }
+  }
+
+  function bindRemove() {
+    const button = photoArea.querySelector('[data-remove-photo]');
+    if (!button) return;
+    button.addEventListener('click', () => {
+      draft.photoData = null;
+      draft.photoKept = false;
+      fileInput.value = '';
+      renderPhotoArea();
+    });
+  }
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    toast('Готовим фото…');
+    try {
+      draft.photoData = await compressImage(file);
+      draft.photoKept = false;
+      renderPhotoArea();
+    } catch (error) {
+      toast('Не получилось открыть фото');
+    }
+  });
+
+  wrap.querySelector('[data-moods]').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-mood]');
+    if (!button) return;
+    draft.mood = button.dataset.mood;
+    $$('[data-mood]', wrap).forEach((node) => {
+      const active = node.dataset.mood === draft.mood;
+      node.classList.toggle('is-active', active);
+      node.setAttribute('aria-pressed', String(active));
+    });
+  });
+
+  wrap.querySelector('[data-cancel]').addEventListener('click', closeSheet);
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const title = String(data.get('title') || '').trim();
+    const date = String(data.get('date') || '').trim();
+    const text = String(data.get('text') || '').trim();
+    if (!title) {
+      toast('Добавьте заголовок');
+      form.querySelector('[name="title"]').focus();
+      return;
+    }
+    if (!date) {
+      toast('Выберите дату');
+      return;
+    }
+
+    const id = memory ? memory.id : uid();
+    let hasPhoto = Boolean(draft.photoData) || draft.photoKept;
+    if (draft.photoData) {
+      try {
+        await putPhoto(id, draft.photoData);
+      } catch (error) {
+        toast('Фото не сохранилось');
+        hasPhoto = false;
+      }
+    } else if (!hasPhoto) {
+      await delPhoto(id);
+    }
+
+    const next = {
+      id,
+      date,
+      title,
+      text,
+      mood: draft.mood,
+      photo: hasPhoto,
+      createdAt: memory ? memory.createdAt : Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    if (editing) state.memories = state.memories.map((item) => (item.id === id ? next : item));
+    else state.memories.push(next);
+
+    save();
+    closeSheet();
+    renderAll();
+    toast(editing ? 'Воспоминание обновлено' : 'Сохранено в вашу историю');
+  });
+
+  renderPhotoArea();
+  showSheet(wrap);
+}
+
+function openMemoryDetail(memory) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>', esc(memory.title), '</h2>',
+    '<p class="detail-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</p>',
+    memory.photo ? '<img class="detail-photo" data-photo="' + esc(memory.id) + '" alt="">' : '',
+    memory.text ? '<p class="detail-text">' + esc(memory.text) + '</p>' : '',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="button" data-edit>Редактировать</button>',
+    '<button class="btn btn-ghost sheet-danger" type="button" data-delete>Удалить</button>',
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  hydratePhotos(wrap);
+  wrap.querySelector('[data-edit]').addEventListener('click', () => openMemorySheet(memory));
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelector('[data-delete]').addEventListener('click', () => {
+    confirmSheet({
+      title: 'Удалить воспоминание?',
+      text: 'Оно исчезнет из ленты вместе с фото. Это нельзя отменить.',
+      confirmLabel: 'Удалить',
+      onConfirm: async () => {
+        state.memories = state.memories.filter((item) => item.id !== memory.id);
+        save();
+        await delPhoto(memory.id);
+        closeSheet();
+        renderAll();
+        toast('Воспоминание удалено');
+      },
+    });
+  });
+  showSheet(wrap);
+}
+
+function openDateSheet(item) {
+  const editing = Boolean(item);
+  const draft = { emoji: item && item.emoji ? item.emoji : DATE_EMOJI[0] };
+
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>', editing ? 'Изменить дату' : 'Новая дата', '</h2>',
+    '<p class="sheet-sub">День рождения, поездка, годовщина — всё, что хочется не пропустить.</p>',
+    '<form class="form" novalidate>',
+    '<div class="field"><span>Значок</span><div class="mood-row" data-emoji>',
+    DATE_EMOJI.map((emoji) =>
+      j(
+        '<button class="mood ', emoji === draft.emoji ? 'is-active' : '', '" type="button" data-pick-emoji="', emoji,
+        '" aria-pressed="', String(emoji === draft.emoji), '">', emoji, '</button>'
+      )
+    ),
+    '</div></div>',
+    '<label class="field"><span>Название</span>',
+    '<input name="title" maxlength="60" required placeholder="Например, годовщина" value="',
+    item ? esc(item.title) : '', '"></label>',
+    '<label class="field"><span>Дата</span>',
+    '<input name="date" type="date" required value="', item ? esc(item.date) : iso(), '"></label>',
+    '<label class="switch"><span>Повторять каждый год</span>',
+    '<input type="checkbox" name="yearly" ', !item || item.yearly ? 'checked' : '', '></label>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="submit">Сохранить</button>',
+    '<button class="btn btn-ghost" type="button" data-cancel>Отмена</button>',
+    '</div>',
+    editing ? '<button class="danger-link" type="button" data-delete-date>Удалить дату</button>' : '',
+    '</form>'
+  );
+
+  const form = wrap.querySelector('form');
+  wrap.querySelector('[data-emoji]').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-pick-emoji]');
+    if (!button) return;
+    draft.emoji = button.dataset.pickEmoji;
+    $$('[data-pick-emoji]', wrap).forEach((node) => {
+      const active = node.dataset.pickEmoji === draft.emoji;
+      node.classList.toggle('is-active', active);
+      node.setAttribute('aria-pressed', String(active));
+    });
+  });
+  wrap.querySelector('[data-cancel]').addEventListener('click', closeSheet);
+
+  const deleteButton = wrap.querySelector('[data-delete-date]');
+  if (deleteButton) {
+    deleteButton.addEventListener('click', () => {
+      confirmSheet({
+        title: 'Удалить дату?',
+        text: 'Она пропадёт из списка и с главного экрана.',
+        confirmLabel: 'Удалить',
+        onConfirm: () => {
+          state.dates = state.dates.filter((entry) => entry.id !== item.id);
+          save();
+          closeSheet();
+          renderAll();
+          toast('Дата удалена');
+        },
+      });
+    });
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const title = String(data.get('title') || '').trim();
+    const date = String(data.get('date') || '').trim();
+    if (!title) {
+      toast('Добавьте название');
+      return;
+    }
+    if (!date) {
+      toast('Выберите дату');
+      return;
+    }
+    const next = {
+      id: item ? item.id : uid(),
+      title,
+      date,
+      emoji: draft.emoji,
+      yearly: data.get('yearly') === 'on',
+    };
+    if (editing) state.dates = state.dates.map((entry) => (entry.id === next.id ? next : entry));
+    else state.dates.push(next);
+    save();
+    closeSheet();
+    renderAll();
+    toast(editing ? 'Дата обновлена' : 'Дата добавлена');
+  });
+
+  showSheet(wrap);
+}
+
+function openAnniversarySheet() {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Когда вы начали встречаться</h2>',
+    '<p class="sheet-sub">От этой даты считаются дни вместе и годовщины.</p>',
+    '<form class="form">',
+    '<label class="field"><span>Дата начала</span>',
+    '<input name="start" type="date" required value="', state.start ? esc(state.start) : iso(), '" max="', iso(), '"></label>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="submit">Сохранить</button>',
+    '<button class="btn btn-ghost" type="button" data-cancel>Отмена</button>',
+    '</div></form>'
+  );
+  wrap.querySelector('[data-cancel]').addEventListener('click', closeSheet);
+  wrap.querySelector('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const value = new FormData(event.target).get('start');
+    if (!value || value > iso()) {
+      toast('Дата не может быть в будущем');
+      return;
+    }
+    state.start = value;
+    save();
+    closeSheet();
+    renderAll();
+    toast('Дата начала обновлена');
+  });
+  showSheet(wrap);
+}
+
+/* ---------------- counters ---------------- */
+
+function bumpCounter(key, button) {
+  const config = COUNTERS[key];
+  if (!config) return;
+  state.counters[key] = (state.counters[key] || 0) + 1;
+  save();
+  const value = $('[data-count="' + key + '"]');
+  if (value) value.textContent = numberFmt.format(state.counters[key]);
+
+  for (let i = 0; i < 4; i += 1) {
+    const particle = document.createElement('span');
+    particle.className = 'particle';
+    particle.textContent = i % 2 === 0 ? config.emoji : '♥';
+    particle.style.setProperty('--dx', Math.round(Math.random() * 44 - 22) + 'px');
+    particle.style.animationDelay = i * 45 + 'ms';
+    particle.style.left = 35 + Math.random() * 30 + '%';
+    button.appendChild(particle);
+    setTimeout(() => particle.remove(), 1100);
+  }
+
+  if (state.counters[key] % 10 === 0) {
+    toast(numberFmt.format(state.counters[key]) + ' ' + config.label + ' — это много тепла');
+  }
+  if (navigator.vibrate) navigator.vibrate(8);
+}
+
+/* ---------------- export / import / share ---------------- */
+
+async function exportData() {
+  const photos = {};
+  for (const memory of state.memories) {
+    if (!memory.photo) continue;
+    const data = await getPhoto(memory.id);
+    if (data) photos[memory.id] = data;
+  }
+  const payload = { app: 'dvoje', version: 1, exportedAt: new Date().toISOString(), state, photos };
+  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'dvoje-' + iso() + '.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast('Копия сохранена в файлы');
+}
+
+async function importData(file) {
+  try {
+    const text = await file.text();
+    const payload = JSON.parse(text);
+    if (!payload || payload.app !== 'dvoje' || !payload.state) throw new Error('bad file');
+    confirmSheet({
+      title: 'Заменить данные?',
+      text: 'Текущие воспоминания, даты и счётчики будут заменены данными из копии.',
+      confirmLabel: 'Заменить',
+      onConfirm: async () => {
+        state = normalize(payload.state);
+        save();
+        if (payload.photos) {
+          for (const id of Object.keys(payload.photos)) await putPhoto(id, payload.photos[id]);
+        }
+        closeSheet();
+        boot();
+        toast('Данные восстановлены');
+      },
+    });
+  } catch (error) {
+    toast('Это не файл резервной копии «Двое»');
+  }
+}
+
+function base64UrlEncode(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlDecode(value) {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(normalized);
+  return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (error) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+}
+
+async function shareProfile() {
+  const payload = { me: state.me, partner: state.partner, start: state.start };
+  const link = location.origin + location.pathname + '#p=' + base64UrlEncode(JSON.stringify(payload));
+  const ok = await copyText(link);
+  toast(ok ? 'Ссылка на профиль скопирована' : link);
+}
+
+function handleProfileHash() {
+  const hash = location.hash;
+  if (!hash.startsWith('#p=')) return;
+  try {
+    const payload = JSON.parse(base64UrlDecode(hash.slice(3)));
+    if (!payload.me || !payload.partner || !payload.start) throw new Error('bad profile');
+    history.replaceState(null, '', location.pathname + location.search);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = j(
+      '<h2>Профиль пары</h2>',
+      '<p class="sheet-sub">', esc(payload.me), ' и ', esc(payload.partner), ' вместе с ',
+      formatFull(parseISO(payload.start)), '. Применить этот профиль на этом телефоне?</p>',
+      '<div class="sheet-actions">',
+      '<button class="btn btn-primary" type="button" data-apply>Применить</button>',
+      '<button class="btn btn-ghost" type="button" data-cancel>Не сейчас</button>',
+      '</div>'
+    );
+    wrap.querySelector('[data-apply]').addEventListener('click', () => {
+      state.me = String(payload.me).slice(0, 24);
+      state.partner = String(payload.partner).slice(0, 24);
+      state.start = payload.start;
+      save();
+      closeSheet();
+      boot();
+      toast('Профиль применён');
+    });
+    wrap.querySelector('[data-cancel]').addEventListener('click', closeSheet);
+    showSheet(wrap);
+  } catch (error) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+}
+
+/* ---------------- reset ---------------- */
+
+function resetAll() {
+  confirmSheet({
+    title: 'Стереть всё?',
+    text: 'Пропадут имена, воспоминания, фото, даты и счётчики. Отменить это будет нельзя.',
+    confirmLabel: 'Стереть навсегда',
+    onConfirm: async () => {
+      try {
+        const db = await openDB();
+        if (db) {
+          await new Promise((resolve) => {
+            const tx = db.transaction('photos', 'readwrite');
+            tx.objectStore('photos').clear();
+            tx.oncomplete = resolve;
+            tx.onerror = resolve;
+          });
+        }
+      } catch (error) {}
+      localStorage.removeItem(STORE);
+      location.replace(location.pathname);
+    },
+  });
+}
+
+/* ---------------- boot & events ---------------- */
+
+function showWelcome() {
+  $('#welcome').hidden = false;
+  $('#main').hidden = true;
+  const startInput = $('#w-start');
+  startInput.max = iso();
+  startInput.value = '';
+}
+
+function boot() {
+  applyTheme();
+  if (!hasProfile()) {
+    showWelcome();
+    return;
+  }
+  $('#welcome').hidden = true;
+  $('#main').hidden = false;
+  renderAll();
+}
+
+function switchTab(tab) {
+  $$('.tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
+  $$('.view').forEach((view) => {
+    view.hidden = view.dataset.view !== tab;
+  });
+  window.scrollTo(0, 0);
+  if (tab === 'today') renderHome();
+  else if (tab === 'feed') renderFeed();
+  else if (tab === 'dates') renderDates();
+  else if (tab === 'us') renderUs();
+}
+
+function wire() {
+  $('#welcome-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const me = $('#w-me').value.trim();
+    const partner = $('#w-partner').value.trim();
+    const start = $('#w-start').value;
+    if (!me || !partner) {
+      toast('Заполните оба имени');
+      return;
+    }
+    if (!start || start > iso()) {
+      toast('Укажите дату начала');
+      return;
+    }
+    state.me = me.slice(0, 24);
+    state.partner = partner.slice(0, 24);
+    state.start = start;
+    save();
+    boot();
+    toast('Ваша история началась ♥');
+  });
+
+  $$('.tab').forEach((button) => {
+    button.addEventListener('click', () => switchTab(button.dataset.tab));
+  });
+
+  $('#counters').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-counter]');
+    if (button) bumpCounter(button.dataset.counter, button);
+  });
+
+  $('#compliment-next').addEventListener('click', nextCompliment);
+
+  $('#home-memories').addEventListener('click', (event) => {
+    if (event.target.closest('[data-add-memory]')) {
+      openMemorySheet(null);
+      return;
+    }
+    const button = event.target.closest('[data-open-memory]');
+    if (!button) return;
+    const memory = state.memories.find((item) => item.id === button.dataset.openMemory);
+    if (memory) openMemoryDetail(memory);
+  });
+
+  $('#feed-list').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-open-memory]');
+    if (!button) return;
+    const memory = state.memories.find((item) => item.id === button.dataset.openMemory);
+    if (memory) openMemoryDetail(memory);
+  });
+
+  $('#add-memory').addEventListener('click', () => openMemorySheet(null));
+  $('#add-memory-2').addEventListener('click', () => openMemorySheet(null));
+
+  $('#add-date').addEventListener('click', () => openDateSheet(null));
+  $('#add-date-2').addEventListener('click', () => openDateSheet(null));
+
+  $('#anniversary').addEventListener('click', openAnniversarySheet);
+
+  $('#dates-list').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-edit-date]');
+    if (!button) return;
+    const item = state.dates.find((entry) => entry.id === button.dataset.editDate);
+    if (item) openDateSheet(item);
+  });
+
+  $('#plan-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = $('#plan-input');
+    const text = input.value.trim();
+    if (!text) return;
+    state.plans.push({ id: uid(), text: text.slice(0, 80), done: false });
+    input.value = '';
+    save();
+    renderUs();
+  });
+
+  $('#plans-list').addEventListener('click', (event) => {
+    const toggle = event.target.closest('[data-plan-toggle]');
+    if (toggle) {
+      const plan = state.plans.find((item) => item.id === toggle.dataset.planToggle);
+      if (plan) {
+        plan.done = !plan.done;
+        save();
+        renderUs();
+      }
+      return;
+    }
+    const remove = event.target.closest('[data-plan-delete]');
+    if (remove) {
+      state.plans = state.plans.filter((item) => item.id !== remove.dataset.planDelete);
+      save();
+      renderUs();
+    }
+  });
+
+  $('#set-me').addEventListener('change', (event) => {
+    const value = event.target.value.trim().slice(0, 24);
+    if (!value) {
+      event.target.value = state.me;
+      return;
+    }
+    state.me = value;
+    save();
+    renderChrome();
+    renderHome();
+  });
+
+  $('#set-partner').addEventListener('change', (event) => {
+    const value = event.target.value.trim().slice(0, 24);
+    if (!value) {
+      event.target.value = state.partner;
+      return;
+    }
+    state.partner = value;
+    save();
+    renderChrome();
+    renderHome();
+  });
+
+  $('#set-start').addEventListener('change', (event) => {
+    const value = event.target.value;
+    if (!value || value > iso()) {
+      event.target.value = state.start;
+      toast('Дата не может быть в будущем');
+      return;
+    }
+    state.start = value;
+    save();
+    renderHome();
+    renderDates();
+    renderUs();
+  });
+
+  $('#theme-switch').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-theme-value]');
+    if (!button) return;
+    state.theme = button.dataset.themeValue;
+    save();
+    applyTheme();
+    $$('#theme-switch button').forEach((node) => node.classList.toggle('is-active', node === button));
+  });
+
+  $('#export-btn').addEventListener('click', exportData);
+  $('#import-btn').addEventListener('click', () => $('#import-file').click());
+  $('#import-file').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (file) importData(file);
+  });
+  $('#share-btn').addEventListener('click', shareProfile);
+  $('#reset-btn').addEventListener('click', resetAll);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeSheet();
+  });
+
+  $$('[data-goto]').forEach((button) => {
+    button.addEventListener('click', () => switchTab(button.dataset.goto));
+  });
+}
+
+applyTheme();
+wire();
+boot();
+handleProfileHash();
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
