@@ -236,11 +236,11 @@ function blankState() {
     accent: 'rose',
     sound: true,
     kawaii: false,
-    poop: { count: 0, startedAt: 0 },
     deviceId: uid(),
     profileUpdatedAt: 0,
     counters: {},
     checkins: {},
+    poops: {},
     wishes: [],
     memories: [],
     dates: [],
@@ -271,6 +271,23 @@ function normalize(raw) {
   const deviceId = typeof raw.deviceId === 'string' && raw.deviceId ? raw.deviceId : base.deviceId;
   const rawCounters = raw.counters && typeof raw.counters === 'object' ? raw.counters : {};
   const legacy = ['hug', 'kiss', 'love'].some((key) => typeof rawCounters[key] === 'number');
+  const poops = {};
+  if (raw.poops && typeof raw.poops === 'object') {
+    for (const device of Object.keys(raw.poops)) {
+      const entry = raw.poops[device];
+      if (!entry || typeof entry !== 'object') continue;
+      poops[device] = {
+        count: Math.max(0, Number(entry.count) || 0),
+        startedAt: Number(entry.startedAt) || 0,
+      };
+    }
+  }
+  if (!poops[deviceId] && raw.poop && Number(raw.poop.count)) {
+    poops[deviceId] = {
+      count: Math.max(0, Number(raw.poop.count) || 0),
+      startedAt: Number(raw.poop.startedAt) || 0,
+    };
+  }
   const counters = {};
   if (legacy) {
     counters[deviceId] = {
@@ -297,7 +314,7 @@ function normalize(raw) {
     accent: ['rose', 'lilac', 'ocean'].includes(raw.accent) ? raw.accent : 'rose',
     sound: raw.sound !== false,
     kawaii: Boolean(raw.kawaii),
-    poop: { count: Number(raw.poop && raw.poop.count) || 0, startedAt: Number(raw.poop && raw.poop.startedAt) || 0 },
+    poops,
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
     counters,
     checkins: raw.checkins && typeof raw.checkins === 'object' ? raw.checkins : {},
@@ -845,12 +862,6 @@ function renderChrome() {
   }
 }
 
-function poopLeft() {
-  const poop = state.poop || {};
-  if (!poop.startedAt || !poop.count) return 0;
-  return Math.max(0, poop.startedAt + 86400000 - Date.now());
-}
-
 function formatDuration(ms) {
   const minutes = Math.max(1, Math.ceil(ms / 60000));
   const hours = Math.floor(minutes / 60);
@@ -859,16 +870,55 @@ function formatDuration(ms) {
   return rest + ' мин';
 }
 
+function activePoop(entry) {
+  if (!entry || !entry.startedAt) return null;
+  const left = entry.startedAt + 86400000 - Date.now();
+  return left > 0 ? { count: Number(entry.count) || 0, startedAt: entry.startedAt, left } : null;
+}
+
+function latestPartnerPoop() {
+  let best = null;
+  for (const device of Object.keys(state.poops || {})) {
+    if (device === state.deviceId) continue;
+    const entry = state.poops[device];
+    if (!entry) continue;
+    if (!best || (Number(entry.startedAt) || 0) > (Number(best.startedAt) || 0)) best = entry;
+  }
+  return best;
+}
+
 function renderPoop() {
   const countNode = $('#poop-count');
   if (!countNode) return;
-  const left = poopLeft();
-  const count = left > 0 ? state.poop.count : 0;
-  const hint = $('#poop-hint');
+  const mineRaw = (state.poops || {})[state.deviceId];
+  const mine = activePoop(mineRaw);
+  const mineCount = mine ? mine.count : 0;
+  const partnerRaw = latestPartnerPoop();
+  const partner = activePoop(partnerRaw);
+  const partnerCount = partner ? partner.count : 0;
+
+  countNode.textContent = numberFmt.format(mineCount);
   const sub = $('#poop-sub');
-  countNode.textContent = numberFmt.format(count);
-  if (hint) hint.textContent = left > 0 ? 'обнулится через ' + formatDuration(left) : 'за последние 24 часа';
-  if (sub) sub.textContent = pluralWord(count, ['раз', 'раза', 'раз']);
+  if (sub) sub.textContent = pluralWord(mineCount, ['раз', 'раза', 'раз']);
+  const hint = $('#poop-hint');
+  if (hint) {
+    hint.textContent = mine
+      ? 'обнулится через ' + formatDuration(mine.left)
+      : mineRaw ? 'за последние 24 часа' : 'ещё не было';
+  }
+
+  const partnerName = $('#poop-partner-name');
+  if (partnerName) partnerName.textContent = 'Вторая половинка';
+  const partnerCountNode = $('#poop-partner-count');
+  if (partnerCountNode) partnerCountNode.textContent = numberFmt.format(partnerCount);
+  const partnerSub = $('#poop-partner-sub');
+  if (partnerSub) partnerSub.textContent = pluralWord(partnerCount, ['раз', 'раза', 'раз']);
+  const partnerHint = $('#poop-partner-hint');
+  if (partnerHint) {
+    partnerHint.textContent = partner
+      ? 'обнулится через ' + formatDuration(partner.left)
+      : partnerRaw ? 'за последние 24 часа' : 'пока нет данных';
+  }
 }
 
 function poopBurst(button) {
@@ -888,11 +938,12 @@ function poopBurst(button) {
 
 function addPoop(button) {
   const now = Date.now();
-  let poop = state.poop || { count: 0, startedAt: 0 };
-  if (!poop.startedAt || now - poop.startedAt >= 86400000) poop = { count: 0, startedAt: now };
+  state.poops = state.poops || {};
+  let poop = state.poops[state.deviceId];
+  if (!poop || !poop.startedAt || now - poop.startedAt >= 86400000) poop = { count: 0, startedAt: now };
   poop.count += 1;
-  state.poop = poop;
-  saveQuiet();
+  state.poops[state.deviceId] = poop;
+  save();
   renderPoop();
   playSound('poop');
   if (navigator.vibrate) navigator.vibrate(15);
@@ -2261,6 +2312,7 @@ function payloadOf(source) {
     profileUpdatedAt: Number(source.profileUpdatedAt) || 0,
     counters: source.counters || {},
     checkins: source.checkins || {},
+    poops: source.poops || {},
     wishes: (source.wishes || []).map((item) => ({ ...item })),
     memories: (source.memories || []).map((item) => ({ ...item })),
     dates: (source.dates || []).map((item) => ({ ...item })),
@@ -2288,6 +2340,16 @@ function fromPayload(payload) {
     if (!entry || !entry.date) continue;
     checkins[device] = { date: String(entry.date), mood: String(entry.mood || '') };
   }
+  const poops = {};
+  const rawPoops = payload.poops && typeof payload.poops === 'object' ? payload.poops : {};
+  for (const device of Object.keys(rawPoops)) {
+    const entry = rawPoops[device];
+    if (!entry || typeof entry !== 'object') continue;
+    poops[device] = {
+      count: Math.max(0, Number(entry.count) || 0),
+      startedAt: Number(entry.startedAt) || 0,
+    };
+  }
   return {
     me: String(payload.me || ''),
     partner: String(payload.partner || ''),
@@ -2295,6 +2357,7 @@ function fromPayload(payload) {
     profileUpdatedAt: Number(payload.profileUpdatedAt) || 0,
     counters,
     checkins,
+    poops,
     wishes: normalizeEntities(payload.wishes),
     memories: normalizeEntities(payload.memories),
     dates: normalizeEntities(payload.dates),
@@ -2310,6 +2373,23 @@ function mergeEntities(localList, remoteList) {
     if (!current || (Number(item.updatedAt) || 0) > (Number(current.updatedAt) || 0)) map.set(item.id, item);
   }
   return Array.from(map.values());
+}
+
+function mergePoops(localPoops, remotePoops) {
+  const out = {};
+  for (const source of [localPoops || {}, remotePoops || {}]) {
+    for (const device of Object.keys(source)) {
+      const entry = source[device];
+      if (!entry || typeof entry !== 'object') continue;
+      const count = Math.max(0, Number(entry.count) || 0);
+      const startedAt = Number(entry.startedAt) || 0;
+      const prev = out[device];
+      if (!prev || startedAt > prev.startedAt || (startedAt === prev.startedAt && count > prev.count)) {
+        out[device] = { count, startedAt };
+      }
+    }
+  }
+  return out;
 }
 
 function mergeStates(local, remote) {
@@ -2345,6 +2425,7 @@ function mergeStates(local, remote) {
     profileUpdatedAt: profile.profileUpdatedAt,
     counters,
     checkins,
+    poops: mergePoops(local.poops, remote.poops),
     wishes: mergeEntities(local.wishes, remote.wishes),
     memories: mergeMemories(local.memories, remote.memories),
     dates: mergeEntities(local.dates, remote.dates),
@@ -2360,6 +2441,7 @@ function applyMerged(merged) {
   state.profileUpdatedAt = merged.profileUpdatedAt;
   state.counters = merged.counters;
   state.checkins = merged.checkins || {};
+  state.poops = merged.poops || {};
   state.wishes = merged.wishes || [];
   state.memories = merged.memories;
   state.dates = merged.dates;

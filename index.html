@@ -122,18 +122,30 @@
       <article class="card poop-card">
         <div class="card-top">
           <span class="eyebrow">💩 Счётчик</span>
-          <span class="hint" id="poop-hint">за последние 24 часа</span>
+          <span class="hint">за последние 24 часа</span>
         </div>
-        <div class="poop-row">
-          <button class="poop-btn" id="poop-add" type="button">
-            <span class="poop-emoji" aria-hidden="true">💩</span>
-            <span>Покакал</span>
-          </button>
-          <div class="poop-total">
-            <b id="poop-count">0</b>
-            <span id="poop-sub">раз</span>
+        <div class="poop-grid">
+          <div class="poop-person">
+            <span class="poop-name">Ты</span>
+            <div class="poop-total">
+              <b id="poop-count">0</b>
+              <span id="poop-sub">раз</span>
+            </div>
+            <span class="poop-hint" id="poop-hint">ещё не было</span>
+          </div>
+          <div class="poop-person">
+            <span class="poop-name" id="poop-partner-name">Вторая половинка</span>
+            <div class="poop-total">
+              <b id="poop-partner-count">0</b>
+              <span id="poop-partner-sub">раз</span>
+            </div>
+            <span class="poop-hint" id="poop-partner-hint">пока нет данных</span>
           </div>
         </div>
+        <button class="poop-btn" id="poop-add" type="button">
+          <span class="poop-emoji" aria-hidden="true">💩</span>
+          <span>Покакал</span>
+        </button>
       </article>
 
       <article class="card checkin">
