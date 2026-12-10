@@ -452,9 +452,63 @@ function dataUrlToBlob(dataUrl) {
 }
 
 let roomFolderPromise = null;
+let syncKeyPromise = null;
+let syncKeyCode = '';
+const SYNC_SALT = 'dvoje-sync-v1';
 
 function resetRoomFolder() {
   roomFolderPromise = null;
+  syncKeyPromise = null;
+  syncKeyCode = '';
+}
+
+function syncKey() {
+  const code = state.sync.code || '';
+  if (syncKeyPromise && syncKeyCode === code) return syncKeyPromise;
+  syncKeyCode = code;
+  const material = new TextEncoder().encode(code);
+  syncKeyPromise = crypto.subtle
+    .importKey('raw', material, 'PBKDF2', false, ['deriveKey'])
+    .then((keyMaterial) => crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: new TextEncoder().encode(SYNC_SALT), iterations: 120000, hash: 'SHA-256' },
+      keyMaterial,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    ))
+    .catch((error) => {
+      syncKeyPromise = null;
+      throw error;
+    });
+  return syncKeyPromise;
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function base64ToBytes(value) {
+  const binary = atob(value);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+async function encryptPayload(payload) {
+  const key = await syncKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new TextEncoder().encode(JSON.stringify(payload));
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+  return { enc: 1, iv: bytesToBase64(iv), ct: bytesToBase64(new Uint8Array(cipher)) };
+}
+
+async function decryptPayload(raw) {
+  if (!raw || raw.enc !== 1 || !raw.ct) return raw;
+  const key = await syncKey();
+  const iv = base64ToBytes(raw.iv);
+  const data = base64ToBytes(raw.ct);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
+  return JSON.parse(new TextDecoder().decode(plain));
 }
 
 function syncBase() {
@@ -2457,6 +2511,7 @@ function describeSyncError(error) {
   if (message.includes('404') || message.includes('PGRST202')) return 'Функции не найдены. Выполните SQL из инструкции.';
   if (message.includes('401') || message.includes('Invalid API key') || message.includes('JWT')) return 'Проверьте Project URL и anon key.';
   if (message.includes('Failed to fetch') || message.includes('NetworkError') || message.includes('Load failed')) return 'Нет связи с Supabase. Проверьте интернет.';
+  if (message.includes('расшифровать') || message.includes('decrypt')) return 'Код пары не подходит к этим данным.';
   return message.slice(0, 160) || 'Ошибка синхронизации.';
 }
 
@@ -2512,7 +2567,8 @@ async function syncNow(reason) {
     let done = false;
     for (let attempt = 0; attempt < 3 && !done; attempt += 1) {
       const pulled = await rpcCall('couple_pull', { p_code: state.sync.code });
-      const remote = pulled && pulled.payload ? fromPayload(pulled.payload) : null;
+      const rawPayload = pulled && pulled.payload ? pulled.payload : null;
+      const remote = rawPayload ? fromPayload(await decryptPayload(rawPayload)) : null;
       const version = pulled && pulled.version ? Number(pulled.version) : 0;
       const merged = remote ? mergeStates(state, remote) : state;
       const mergedPayload = payloadOf(merged);
@@ -2521,7 +2577,7 @@ async function syncNow(reason) {
       if (differs) {
         const pushed = await rpcCall('couple_push', {
           p_code: state.sync.code,
-          p_payload: mergedPayload,
+          p_payload: await encryptPayload(mergedPayload),
           p_version: version,
         });
         const newVersion = pushed ? Number(pushed.version) : 0;
