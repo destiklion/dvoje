@@ -1,4 +1,5 @@
 const STORE = 'dvoje.v1';
+const APP_VERSION = '2026.12.10';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -140,6 +141,7 @@ function blankState() {
     profileUpdatedAt: 0,
     counters: {},
     checkins: {},
+    wishes: [],
     memories: [],
     dates: [],
     plans: [],
@@ -198,6 +200,7 @@ function normalize(raw) {
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
     counters,
     checkins: raw.checkins && typeof raw.checkins === 'object' ? raw.checkins : {},
+    wishes: normalizeEntities(raw.wishes),
     memories: normalizeEntities(raw.memories),
     dates: normalizeEntities(raw.dates),
     plans: normalizeEntities(raw.plans),
@@ -1200,6 +1203,31 @@ async function sharePoster() {
   toast('Постер сохранён в файлы');
 }
 
+function renderWishes() {
+  const holder = $('#wishes-list');
+  if (!holder) return;
+  const list = state.wishes.filter((wish) => !wish.deleted);
+  const total = list.reduce((sum, wish) => sum + (Number(wish.price) || 0), 0);
+  const badge = $('#wishes-total');
+  if (badge) badge.textContent = numberFmt.format(total) + ' ₴';
+  if (!list.length) {
+    holder.innerHTML = '<li class="wishes-empty">Пока пусто. Что хочется купить или куда поехать?</li>';
+    return;
+  }
+  holder.innerHTML = list
+    .map((wish) =>
+      j(
+        '<li class="wish-row ', wish.done ? 'done' : '', '" data-wish="', esc(wish.id), '">',
+        '<button class="check" type="button" data-wish-toggle="', esc(wish.id), '" aria-label="Куплено">✓</button>',
+        '<span class="plan-text">', esc(wish.title), '</span>',
+        wish.price ? '<span class="wish-price">' + numberFmt.format(wish.price) + ' ₴</span>' : '',
+        '<button class="row-delete" type="button" data-wish-delete="', esc(wish.id), '" aria-label="Удалить">×</button>',
+        '</li>'
+      )
+    )
+    .join('');
+}
+
 function reactionButtonsMarkup(memory) {
   const mine = (memory.reactions || {})[state.deviceId] || '';
   const counts = {};
@@ -1276,6 +1304,7 @@ function renderUs() {
   if (lockStatus) lockStatus.textContent = lockConfig ? 'Включён: код спросят при запуске приложения.' : 'Выключен. Можно поставить код на вход.';
   renderSummary();
   renderSync();
+  renderWishes();
 }
 
 function renderAll() {
@@ -1666,6 +1695,64 @@ function downloadCalendar() {
   toast('Файл с датами готов — откройте его в Календаре');
 }
 
+async function printBook() {
+  const existing = $('#print-book');
+  if (existing) existing.remove();
+  const book = document.createElement('div');
+  book.id = 'print-book';
+  const memories = state.memories.filter((memory) => !memory.deleted).sort(sortMemories);
+  const parts = [
+    '<section class="print-page print-cover">',
+    '<p class="print-date">Наша история</p>',
+    '<h1>', esc(state.me), ' и ', esc(state.partner), '</h1>',
+    '<p>', state.start ? 'вместе с ' + formatFull(parseISO(state.start)) + ' · ' + plural(daysTogether(), ['день', 'дня', 'дней']) : '', '</p>',
+    '<p>', plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']), '</p>',
+    '</section>',
+  ];
+  for (const memory of memories) {
+    parts.push('<section class="print-page">');
+    parts.push('<p class="print-date">', esc(formatFull(parseISO(memory.date))), memory.mood ? ' · ' + esc(memory.mood) : '', '</p>');
+    parts.push('<h2 class="print-title">', esc(memory.title), '</h2>');
+    if (isLocked(memory)) {
+      parts.push('<div class="print-lock">Капсула времени — откроется ', esc(formatFull(parseISO(memory.openAt))), '</div>');
+    } else {
+      let src = memory.photoUrl || '';
+      if (!src && memory.photo) {
+        const data = await getPhoto(memory.id);
+        if (data) src = data;
+      }
+      if (src) parts.push('<img class="print-photo" src="', esc(src), '" alt="">');
+      if (memory.text) parts.push('<p class="print-text">', esc(memory.text), '</p>');
+    }
+    parts.push('</section>');
+  }
+  book.innerHTML = parts.join('');
+  document.body.appendChild(book);
+  await new Promise((resolve) => {
+    const images = Array.from(book.querySelectorAll('img'));
+    let pending = images.length;
+    if (!pending) {
+      setTimeout(resolve, 200);
+      return;
+    }
+    const done = () => {
+      pending -= 1;
+      if (pending <= 0) resolve();
+    };
+    images.forEach((img) => {
+      if (img.complete) done();
+      else {
+        img.onload = done;
+        img.onerror = done;
+      }
+    });
+    setTimeout(resolve, 2500);
+  });
+  window.print();
+  setTimeout(() => book.remove(), 1500);
+  toast('В окне печати выберите «Сохранить в PDF»');
+}
+
 function openDateSheet(item) {
   const editing = Boolean(item);
   const draft = { emoji: item && item.emoji ? item.emoji : DATE_EMOJI[0] };
@@ -2019,6 +2106,7 @@ function payloadOf(source) {
     profileUpdatedAt: Number(source.profileUpdatedAt) || 0,
     counters: source.counters || {},
     checkins: source.checkins || {},
+    wishes: (source.wishes || []).map((item) => ({ ...item })),
     memories: (source.memories || []).map((item) => ({ ...item })),
     dates: (source.dates || []).map((item) => ({ ...item })),
     plans: (source.plans || []).map((item) => ({ ...item })),
@@ -2052,6 +2140,7 @@ function fromPayload(payload) {
     profileUpdatedAt: Number(payload.profileUpdatedAt) || 0,
     counters,
     checkins,
+    wishes: normalizeEntities(payload.wishes),
     memories: normalizeEntities(payload.memories),
     dates: normalizeEntities(payload.dates),
     plans: normalizeEntities(payload.plans),
@@ -2101,6 +2190,7 @@ function mergeStates(local, remote) {
     profileUpdatedAt: profile.profileUpdatedAt,
     counters,
     checkins,
+    wishes: mergeEntities(local.wishes, remote.wishes),
     memories: mergeMemories(local.memories, remote.memories),
     dates: mergeEntities(local.dates, remote.dates),
     plans: mergeEntities(local.plans, remote.plans),
@@ -2115,6 +2205,7 @@ function applyMerged(merged) {
   state.profileUpdatedAt = merged.profileUpdatedAt;
   state.counters = merged.counters;
   state.checkins = merged.checkins || {};
+  state.wishes = merged.wishes || [];
   state.memories = merged.memories;
   state.dates = merged.dates;
   state.plans = merged.plans;
@@ -2288,7 +2379,7 @@ function renderSync() {
     '<button class="btn btn-soft" type="button" data-sync="help">Инструкция</button>',
     '<button class="btn btn-soft" type="button" data-sync="off">Отключить</button>',
     '</div>',
-    '<p class="micro" style="margin-top:10px">Код пары: <b>', esc(state.sync.code), '</b>. Фото пока не синхронизируются.</p>'
+    '<p class="micro" style="margin-top:10px">Код пары: <b>', esc(state.sync.code), '</b>. Версия ', APP_VERSION, '.</p>'
   );
 }
 
@@ -2699,6 +2790,48 @@ function wire() {
     if (event.target.closest('[data-poster]')) sharePoster();
   });
 
+  on('#wish-form', 'submit', (event) => {
+    event.preventDefault();
+    const titleInput = $('#wish-title');
+    const priceInput = $('#wish-price');
+    const title = titleInput ? titleInput.value.trim() : '';
+    if (!title) {
+      toast('Напишите желание');
+      return;
+    }
+    const price = Math.max(0, Math.min(9999999, Number(priceInput && priceInput.value) || 0));
+    state.wishes.push({ id: uid(), title: title.slice(0, 80), price, done: false, updatedAt: Date.now() });
+    if (titleInput) titleInput.value = '';
+    if (priceInput) priceInput.value = '';
+    save();
+    renderWishes();
+  });
+
+  on('#wishes-list', 'click', (event) => {
+    const toggle = event.target.closest('[data-wish-toggle]');
+    if (toggle) {
+      const wish = state.wishes.find((item) => item.id === toggle.dataset.wishToggle);
+      if (wish) {
+        wish.done = !wish.done;
+        wish.updatedAt = Date.now();
+        save();
+        renderWishes();
+      }
+      return;
+    }
+    const remove = event.target.closest('[data-wish-delete]');
+    if (remove) {
+      const wish = state.wishes.find((item) => item.id === remove.dataset.wishDelete);
+      if (wish) {
+        wish.deleted = true;
+        wish.updatedAt = Date.now();
+        save();
+        renderWishes();
+      }
+    }
+  });
+
+  on('#pdf-btn', 'click', printBook);
   on('#pickme', 'click', toggleKawaii);
   on('#poop-add', 'click', (event) => addPoop(event.currentTarget));
 

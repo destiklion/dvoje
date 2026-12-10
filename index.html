@@ -232,6 +232,21 @@
         <div id="sync-body"></div>
       </article>
 
+      <article class="card wishes">
+        <div class="card-top">
+          <h2>Список желаний</h2>
+          <span class="badge" id="wishes-total">0 ₴</span>
+        </div>
+        <ul id="wishes-list" class="wishes-list"></ul>
+        <form id="wish-form" class="wish-form">
+          <input id="wish-title" placeholder="Например, поездка в Париж" maxlength="80" aria-label="Желание">
+          <input id="wish-price" type="number" inputmode="numeric" placeholder="₴" min="0" max="9999999" aria-label="Цена">
+          <button class="icon-btn small" type="submit" aria-label="Добавить желание">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </form>
+      </article>
+
       <article class="card settings">
         <h2>Настройки</h2>
         <div class="row">
@@ -268,6 +283,7 @@
             <button class="btn btn-soft small" id="export-btn" type="button">Скачать копию</button>
             <button class="btn btn-soft small" id="import-btn" type="button">Загрузить копию</button>
             <button class="btn btn-soft small" id="share-btn" type="button">Поделиться профилем</button>
+            <button class="btn btn-soft small" id="pdf-btn" type="button">Книга в PDF</button>
           </div>
           <input type="file" id="import-file" accept="application/json,.json" hidden>
           <p class="micro">Профиль — только имена и дата начала. Воспоминания и фото не отправляются.</p>

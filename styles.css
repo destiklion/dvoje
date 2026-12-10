@@ -1671,3 +1671,67 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 
 [data-style="kawaii"] .lock-card { border: 2px solid #ffd0e6; }
 [data-style="kawaii"] .lock-card input { background: #ffe9f6; border-color: #ffd0e6; }
+
+/* ---------- wishes ---------- */
+
+.wishes { margin-top: 14px; }
+.wishes-list { margin-top: 6px; }
+
+.wish-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.wish-row:last-child { border-bottom: 0; }
+.wish-row .plan-text { flex: 1; font-size: 14px; line-height: 1.35; }
+.wish-row .wish-price { flex: none; font-size: 12.5px; color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.wish-row.done .plan-text { color: var(--muted); text-decoration: line-through; }
+.wish-row.done .wish-price { color: var(--muted); text-decoration: line-through; }
+
+.wish-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.wish-form input:first-child { flex: 1; min-width: 0; }
+.wish-form input {
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--field);
+  font-size: 16px;
+}
+.wish-form input:first-child { flex: 1; }
+.wish-form input[type="number"] { width: 92px; }
+
+.wish-form input:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+
+.wishes-empty { color: var(--muted); font-size: 13px; padding: 10px 2px; }
+
+.wish-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+
+#print-book { display: none; }
+
+@media print {
+  body { background: #fff !important; }
+  body > *:not(#print-book) { display: none !important; }
+  #print-book { display: block !important; color: #231820; background: #fff; font-family: Georgia, "Times New Roman", serif; }
+  #print-book .print-page { page-break-after: always; padding: 0 0 10mm; }
+  #print-book .print-page:last-child { page-break-after: auto; }
+  #print-book .print-cover { padding-top: 35vh; text-align: center; }
+  #print-book .print-cover h1 { font-size: 34pt; margin: 0 0 6mm; }
+  #print-book .print-cover p { font-size: 12pt; color: #7a5a6b; margin: 2mm 0; }
+  #print-book .print-date { font-size: 9pt; letter-spacing: 0.1em; text-transform: uppercase; color: #a06880; }
+  #print-book .print-title { font-size: 22pt; margin: 3mm 0 2mm; }
+  #print-book .print-text { font-size: 11.5pt; line-height: 1.55; white-space: pre-line; margin-top: 3mm; }
+  #print-book .print-photo { width: 100%; max-height: 120mm; object-fit: cover; border-radius: 3mm; margin-top: 4mm; }
+  #print-book .print-lock { padding: 12mm 0; text-align: center; color: #a06880; font-size: 12pt; }
+  @page { margin: 16mm; }
+}
