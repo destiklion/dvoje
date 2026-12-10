@@ -1,5 +1,7 @@
 const STORE = 'dvoje.v1';
 const APP_VERSION = '2026.12.10';
+const VAPID_PUBLIC_KEY = 'BKG0UDeR4GWKFrMBN8HNb_w41up7RF8GP1M_4UDbTdXEu2WEFVcLTAzPqtPYg9iUFC1c-8R2lHFES1s69d5df_4';
+const PUSH_FLAG = 'dvoje.push';
 
 let audioContext = null;
 
@@ -454,12 +456,15 @@ function dataUrlToBlob(dataUrl) {
 let roomFolderPromise = null;
 let syncKeyPromise = null;
 let syncKeyCode = '';
+let remindersKey = '';
+let remindersInFlight = false;
 const SYNC_SALT = 'dvoje-sync-v1';
 
 function resetRoomFolder() {
   roomFolderPromise = null;
   syncKeyPromise = null;
   syncKeyCode = '';
+  remindersKey = '';
 }
 
 function syncKey() {
@@ -617,6 +622,130 @@ function mergeMemories(localList, remoteList) {
     map.set(item.id, merged);
   }
   return Array.from(map.values());
+}
+
+function urlBase64ToUint8Array(value) {
+  const padding = '='.repeat((4 - (value.length % 4)) % 4);
+  const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
+}
+
+function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
+function pushEnabled() {
+  return localStorage.getItem(PUSH_FLAG) === '1';
+}
+
+async function registerPushSubscription(subscription) {
+  await rpcCall('couple_register_push', {
+    p_code: state.sync.code,
+    p_device: state.deviceId,
+    p_subscription: subscription,
+  });
+}
+
+async function enablePush() {
+  if (!state.sync.enabled) {
+    toast('Сначала подключи синхронизацию');
+    return;
+  }
+  if (!pushSupported()) {
+    toast('На iPhone добавь приложение на экран «Домой» и открой с иконки');
+    return;
+  }
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      toast('Разрешение на уведомления не выдано');
+      return;
+    }
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      });
+    }
+    await registerPushSubscription(subscription.toJSON());
+    localStorage.setItem(PUSH_FLAG, '1');
+    renderUs();
+    playSound('success');
+    toast('Уведомления включены');
+  } catch (error) {
+    toast('Не получилось включить уведомления');
+  }
+}
+
+async function disablePush() {
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription) await subscription.unsubscribe();
+  } catch (error) {}
+  localStorage.removeItem(PUSH_FLAG);
+  renderUs();
+  toast('Уведомления выключены');
+}
+
+async function syncPushRegistration() {
+  if (!pushEnabled() || !state.sync.enabled || !pushSupported()) return;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription) await registerPushSubscription(subscription.toJSON());
+  } catch (error) {}
+}
+
+async function sendMiss(button) {
+  if (!state.sync.enabled) {
+    toast('Сначала подключи синхронизацию');
+    return;
+  }
+  try {
+    const response = await fetch(syncBase() + '/functions/v1/couple-push', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: state.sync.key,
+        Authorization: 'Bearer ' + state.sync.key,
+      },
+      body: JSON.stringify({ code: state.sync.code, from: state.deviceId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error('push failed');
+    if (button) burstHearts(button, '💌', 6);
+    playSound('sparkle');
+    toast(data.total ? 'Скучаю отправлено 💌' : 'У второй половинки уведомления не включены');
+  } catch (error) {
+    toast('Не получилось отправить');
+  }
+}
+
+async function registerReminders() {
+  if (!state.sync.enabled || !pushEnabled() || remindersInFlight) return;
+  const list = [];
+  const anniversary = anniversaryNext();
+  if (anniversary) list.push({ title: 'Годовщина', date: iso(anniversary.date) });
+  for (const item of upcomingDates()) list.push({ title: item.title, date: iso(item.date) });
+  const trimmed = list.slice(0, 50);
+  const key = state.sync.code + '|' + trimmed.map((item) => item.title + '@' + item.date).join('|');
+  if (key === remindersKey) return;
+  remindersInFlight = true;
+  try {
+    await rpcCall('couple_set_reminders', {
+      p_code: state.sync.code,
+      p_device: state.deviceId,
+      p_reminders: trimmed,
+    });
+    remindersKey = key;
+  } catch (error) {
+  } finally {
+    remindersInFlight = false;
+  }
 }
 
 /* ---------------- theme ---------------- */
@@ -1529,6 +1658,8 @@ function renderUs() {
   });
   const soundBtn = $('#sound-btn');
   if (soundBtn) soundBtn.textContent = state.sound ? 'Включены' : 'Выключены';
+  const pushBtn = $('#push-btn');
+  if (pushBtn) pushBtn.textContent = pushSupported() ? (pushEnabled() ? 'Включены' : 'Включить') : 'Недоступно';
   const lockStatus = $('#lock-status');
   if (lockStatus) {
     lockStatus.textContent = lockConfig
@@ -2594,6 +2725,7 @@ async function syncNow(reason) {
     if (!done) throw new Error('Конфликт версий. Попробуйте ещё раз.');
     if (wasEmpty && hasProfile()) boot();
     setSyncStatus('ok');
+    registerReminders();
   } catch (error) {
     setSyncStatus('error', describeSyncError(error));
   } finally {
@@ -3142,6 +3274,13 @@ function wire() {
   });
 
   on('#pdf-btn', 'click', printBook);
+  on('#push-btn', 'click', async () => {
+    if (pushEnabled()) await disablePush();
+    else await enablePush();
+  });
+
+  on('#miss-btn', 'click', (event) => sendMiss(event.currentTarget));
+
   on('#pickme', 'click', toggleKawaii);
   on('#poop-add', 'click', (event) => addPoop(event.currentTarget));
 
@@ -3201,6 +3340,7 @@ handleProfileHash();
 handleSyncHash();
 startSyncPolling();
 if (state.sync.enabled) setTimeout(() => syncNow('boot'), 600);
+setTimeout(() => syncPushRegistration(), 1500);
 
 setInterval(() => {
   if (document.visibilityState === 'visible') renderPoop();

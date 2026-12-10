@@ -1,4 +1,4 @@
-const CACHE = 'dvoje-v16';
+const CACHE = 'dvoje-v17';
 const ASSETS = [
   './',
   './index.html',
@@ -19,6 +19,35 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (error) {
+    data = {};
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'Двое', {
+      body: data.body || 'Новое сообщение',
+      icon: './icons/icon-192.png',
+      badge: './icons/icon-192.png',
+      data: { url: './' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ('focus' in client) return client.focus();
+      }
+      return clients.openWindow('./');
+    })
   );
 });
 
