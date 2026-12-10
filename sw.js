@@ -1,4 +1,4 @@
-const CACHE = 'dvoje-v22';
+const CACHE = 'dvoje-v23';
 const ASSETS = [
   './',
   './index.html',
@@ -29,13 +29,25 @@ self.addEventListener('push', (event) => {
   } catch (error) {
     data = {};
   }
+  const title = data.title || 'Двое';
+  const body = data.body || 'Новое сообщение';
+  const kind = data.kind || 'miss';
   event.waitUntil(
-    self.registration.showNotification(data.title || 'Двое', {
-      body: data.body || 'Новое сообщение',
-      icon: './icons/icon-192.png',
-      badge: './icons/icon-192.png',
-      data: { url: './' },
-    })
+    (async () => {
+      const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      list.forEach((client) => {
+        try {
+          client.postMessage({ type: 'dvoje-push', title, body, kind });
+        } catch (error) {}
+      });
+      await self.registration.showNotification(title, {
+        body,
+        icon: './icons/icon-192.png',
+        badge: './icons/icon-192.png',
+        sound: 'default',
+        data: { url: './', kind },
+      });
+    })()
   );
 });
 

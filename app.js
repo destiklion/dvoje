@@ -3555,4 +3555,8 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localho
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const data = event.data || {};
+    if (data.type === 'dvoje-push' && data.kind === 'fart' && state.sound) playSound('fart');
+  });
 }

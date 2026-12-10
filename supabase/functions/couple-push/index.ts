@@ -15,14 +15,14 @@ const cors = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-async function sendToRoom(code: string, from: string | null, title: string, body: string) {
+async function sendToRoom(code: string, from: string | null, title: string, body: string, kind = 'miss') {
   const { data, error } = await supabase
     .from('push_subscriptions')
     .select('device, subscription')
     .eq('code', code);
   if (error) throw error;
   const targets = (data ?? []).filter((row: any) => !from || row.device !== from);
-  const payload = JSON.stringify({ title, body });
+  const payload = JSON.stringify({ title, body, kind });
   const results = await Promise.allSettled(
     targets.map((row: any) => webpush.sendNotification(row.subscription, payload))
   );
@@ -46,7 +46,7 @@ async function sendReminders() {
     if (handled.has(key)) continue;
     handled.add(key);
     const prefix = row.date === today ? 'Сегодня: ' : 'Через 3 дня: ';
-    await sendToRoom(row.code, null, 'Важная дата', prefix + row.title);
+    await sendToRoom(row.code, null, 'Важная дата', prefix + row.title, 'remind');
     await supabase
       .from('push_reminders')
       .update({ last_sent: today })
@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
     const kind = body.kind === 'fart' ? 'fart' : 'miss';
     const title = kind === 'fart' ? 'Пук 💨' : 'Скучаю 💖';
     const text = kind === 'fart' ? who + ': пук 💨' : who + ' скучает по тебе';
-    const result = await sendToRoom(code, from, title, text);
+    const result = await sendToRoom(code, from, title, text, kind);
     return Response.json({ ok: true, ...result }, { headers: cors });
   } catch (error) {
     const message = error instanceof Error ? error.message : JSON.stringify(error);
