@@ -238,6 +238,7 @@ function blankState() {
     accent: 'rose',
     sound: true,
     kawaii: false,
+    role: 'me',
     deviceId: uid(),
     profileUpdatedAt: 0,
     counters: {},
@@ -316,6 +317,7 @@ function normalize(raw) {
     accent: ['rose', 'lilac', 'ocean'].includes(raw.accent) ? raw.accent : 'rose',
     sound: raw.sound !== false,
     kawaii: Boolean(raw.kawaii),
+    role: raw.role === 'partner' ? 'partner' : 'me',
     poops,
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
     counters,
@@ -713,7 +715,7 @@ async function sendMiss(button) {
         apikey: state.sync.key,
         Authorization: 'Bearer ' + state.sync.key,
       },
-      body: JSON.stringify({ code: state.sync.code, from: state.deviceId }),
+      body: JSON.stringify({ code: state.sync.code, from: state.deviceId, name: myName() }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error('push failed');
@@ -854,13 +856,21 @@ function daysTogether() {
 
 /* ---------------- greeting & compliment ---------------- */
 
+function myName() {
+  return state.role === 'partner' ? state.partner : state.me;
+}
+
+function otherName() {
+  return state.role === 'partner' ? state.me : state.partner;
+}
+
 function greeting() {
   const hour = new Date().getHours();
   let text = 'Добрый вечер';
   if (hour >= 5 && hour < 12) text = 'Доброе утро';
   else if (hour >= 12 && hour < 18) text = 'Добрый день';
   else if (hour >= 0 && hour < 5) text = 'Доброй ночи';
-  return text + ', ' + state.me;
+  return text + ', ' + myName();
 }
 
 function currentCompliment() {
@@ -1033,8 +1043,8 @@ function formatMemoryDate(value) {
 }
 
 function renderChrome() {
-  $('#av-me').textContent = initials(state.me);
-  $('#av-partner').textContent = initials(state.partner);
+  $('#av-me').textContent = initials(myName());
+  $('#av-partner').textContent = initials(otherName());
   document.title = state.me && state.partner ? state.me + ' и ' + state.partner + ' — Двое' : 'Двое — наше приложение';
   const pick = $('#pickme');
   if (pick) {
@@ -1091,7 +1101,7 @@ function renderPoop() {
   }
 
   const partnerName = $('#poop-partner-name');
-  if (partnerName) partnerName.textContent = 'Вторая половинка';
+  if (partnerName) partnerName.textContent = otherName() || 'Вторая половинка';
   const partnerCountNode = $('#poop-partner-count');
   if (partnerCountNode) partnerCountNode.textContent = numberFmt.format(partnerCount);
   const partnerSub = $('#poop-partner-sub');
@@ -1153,43 +1163,73 @@ function isLocked(memory) {
   return Boolean(memory && memory.openAt && memory.openAt > iso());
 }
 
-function flashbackMemory() {
+function thisDayMemories() {
   const today = startOfDay(new Date());
-  const target = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate());
-  let best = null;
-  let bestDiff = 4;
-  for (const memory of state.memories) {
-    if (!memory || memory.deleted || isLocked(memory) || !memory.date) continue;
-    const diff = Math.abs(daysBetween(parseISO(memory.date), target));
-    if (diff < bestDiff) {
-      best = memory;
-      bestDiff = diff;
-    }
-  }
-  return best;
+  return state.memories
+    .filter((memory) => !memory.deleted && !isLocked(memory) && memory.date)
+    .filter((memory) => {
+      const date = parseISO(memory.date);
+      return date.getMonth() === today.getMonth() && date.getDate() === today.getDate() && date.getFullYear() < today.getFullYear();
+    })
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 
 function renderFlashback() {
   const holder = $('#flashback');
   if (!holder) return;
-  const memory = flashbackMemory();
-  if (!memory) {
+  const memories = thisDayMemories();
+  if (!memories.length) {
     holder.innerHTML = '';
     return;
   }
+  const memory = memories[0];
   const thumb = memory.photo || memory.photoUrl
     ? '<span class="flashback-thumb">' + photoTag(memory, '') + '</span>'
     : '<span class="flashback-thumb" aria-hidden="true">' + (memory.mood || '✨') + '</span>';
   holder.innerHTML = j(
-    '<button class="flashback-card" type="button" data-flashback="', esc(memory.id), '">',
+    '<button class="flashback-card" type="button" data-thisday="1">',
     thumb,
     '<span class="flashback-body">',
-    '<span class="flashback-label">Год назад</span>',
+    '<span class="flashback-label">Этот день</span>',
     '<span class="flashback-title">', esc(memory.title), '</span>',
-    '<span class="flashback-date">', formatMemoryDate(memory.date), '</span>',
+    '<span class="flashback-date">', formatMemoryDate(memory.date), memories.length > 1 ? ' · ещё ' + (memories.length - 1) : '', '</span>',
     '</span>',
     '</button>'
   );
+}
+
+function openThisDaySheet(memories) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Этот день</h2>',
+    '<p class="sheet-sub">Ваши воспоминания в эту дату.</p>',
+    '<div class="mini-list">',
+    memories.map((memory) =>
+      j(
+        '<button class="mini" type="button" data-open-memory="', esc(memory.id), '">',
+        memory.photo || memory.photoUrl
+          ? '<span class="mini-thumb">' + photoTag(memory, '') + '</span>'
+          : '<span class="mini-thumb" aria-hidden="true">' + (memory.mood || '✨') + '</span>',
+        '<span class="mini-body">',
+        '<span class="mini-title">', esc(memory.title), '</span>',
+        '<span class="mini-date">', formatMemoryDate(memory.date), '</span>',
+        '</span>',
+        '<span class="mini-arrow" aria-hidden="true">›</span>',
+        '</button>'
+      )
+    ),
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  hydratePhotos(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelectorAll('[data-open-memory]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const memory = state.memories.find((item) => item.id === button.dataset.openMemory);
+      if (memory) openMemoryDetail(memory);
+    });
+  });
+  showSheet(wrap);
 }
 
 function checkinMood(device) {
@@ -1208,7 +1248,7 @@ function renderCheckin() {
     if (mood) partnerMood = mood;
   }
   const partnerNode = $('#checkin-partner');
-  if (partnerNode) partnerNode.textContent = partnerMood ? state.partner + ' ' + partnerMood : '';
+  if (partnerNode) partnerNode.textContent = partnerMood ? otherName() + ' ' + partnerMood : '';
   holder.innerHTML = CHECKIN_MOODS.map((mood) =>
     j(
       '<button class="mood ', mood === mine ? 'is-active' : '', '" type="button" data-checkin="', esc(mood),
@@ -1656,6 +1696,12 @@ function renderUs() {
   $$('#accent-switch button').forEach((button) => {
     button.classList.toggle('is-active', button.dataset.accentValue === state.accent);
   });
+  $$('#role-switch button').forEach((button) => {
+    const value = button.dataset.role;
+    button.textContent = value === 'me' ? (state.me || 'Я') : (state.partner || 'Партнёр');
+    button.classList.toggle('is-active', state.role === value);
+  });
+
   const soundBtn = $('#sound-btn');
   if (soundBtn) soundBtn.textContent = state.sound ? 'Включены' : 'Выключены';
   const pushBtn = $('#push-btn');
@@ -3274,6 +3320,15 @@ function wire() {
   });
 
   on('#pdf-btn', 'click', printBook);
+  on('#role-switch', 'click', (event) => {
+    const button = event.target.closest('[data-role]');
+    if (!button) return;
+    state.role = button.dataset.role === 'partner' ? 'partner' : 'me';
+    saveQuiet();
+    playSound('tick');
+    renderAll();
+  });
+
   on('#push-btn', 'click', async () => {
     if (pushEnabled()) await disablePush();
     else await enablePush();
@@ -3300,11 +3355,10 @@ function wire() {
     renderCheckin();
   });
 
-  on('#flashback', 'click', (event) => {
-    const button = event.target.closest('[data-flashback]');
-    if (!button) return;
-    const memory = state.memories.find((item) => item.id === button.dataset.flashback);
-    if (memory) openMemoryDetail(memory);
+  on('#flashback', 'click', () => {
+    const memories = thisDayMemories();
+    if (memories.length === 1) openMemoryDetail(memories[0]);
+    else if (memories.length > 1) openThisDaySheet(memories);
   });
 
   on('#accent-switch', 'click', (event) => {

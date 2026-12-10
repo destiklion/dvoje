@@ -79,7 +79,8 @@ Deno.serve(async (req) => {
     const code = String(body.code ?? '');
     if (!code) return Response.json({ error: 'code required' }, { status: 400, headers: cors });
     const from = body.from ? String(body.from) : null;
-    const result = await sendToRoom(code, from, 'Скучаю 💖', 'Вторая половинка скучает по тебе');
+    const who = body.name ? String(body.name) : 'Вторая половинка';
+    const result = await sendToRoom(code, from, 'Скучаю 💖', who + ' скучает по тебе');
     return Response.json({ ok: true, ...result }, { headers: cors });
   } catch (error) {
     const message = error instanceof Error ? error.message : JSON.stringify(error);
