@@ -2510,6 +2510,16 @@ let syncQueued = false;
 let syncStatus = 'off';
 let syncError = '';
 let syncPoll = null;
+let realtimeSocket = null;
+let realtimeTopic = '';
+let realtimeRef = 1;
+let realtimeJoinRef = '';
+let realtimeReady = false;
+let realtimeHeartbeat = null;
+let realtimeRetry = null;
+let realtimeStopped = false;
+let realtimeSyncTimer = null;
+let realtimeGeneration = 0;
 
 function saveQuiet() {
   try {
@@ -2742,6 +2752,7 @@ async function syncNow(reason) {
   try {
     await uploadPendingPhotos();
     let done = false;
+    let didPush = false;
     for (let attempt = 0; attempt < 3 && !done; attempt += 1) {
       const pulled = await rpcCall('couple_pull', { p_code: state.sync.code });
       const rawPayload = pulled && pulled.payload ? pulled.payload : null;
@@ -2760,6 +2771,7 @@ async function syncNow(reason) {
         const newVersion = pushed ? Number(pushed.version) : 0;
         if (!newVersion) continue;
         state.sync.lastVersion = newVersion;
+        didPush = true;
       } else {
         state.sync.lastVersion = version;
       }
@@ -2771,6 +2783,7 @@ async function syncNow(reason) {
     if (!done) throw new Error('Конфликт версий. Попробуйте ещё раз.');
     if (wasEmpty && hasProfile()) boot();
     setSyncStatus('ok');
+    if (didPush) realtimePublish();
     registerReminders();
   } catch (error) {
     setSyncStatus('error', describeSyncError(error));
@@ -2783,6 +2796,102 @@ async function syncNow(reason) {
   }
 }
 
+function realtimeSend(message) {
+  if (!realtimeSocket || realtimeSocket.readyState !== 1) return;
+  realtimeSocket.send(JSON.stringify(message));
+}
+
+function realtimeStop() {
+  realtimeStopped = true;
+  realtimeGeneration += 1;
+  realtimeReady = false;
+  clearInterval(realtimeHeartbeat);
+  clearTimeout(realtimeRetry);
+  clearTimeout(realtimeSyncTimer);
+  realtimeHeartbeat = null;
+  realtimeRetry = null;
+  if (realtimeSocket) {
+    try {
+      realtimeSocket.close();
+    } catch (error) {}
+  }
+  realtimeSocket = null;
+}
+
+async function realtimeStart() {
+  realtimeStop();
+  if (!state.sync.enabled || !('WebSocket' in window)) return;
+  realtimeStopped = false;
+  const codeAtStart = state.sync.code;
+  const token = realtimeGeneration;
+  const folder = await roomFolder();
+  if (token !== realtimeGeneration || !state.sync.enabled || state.sync.code !== codeAtStart) return;
+  const generation = ++realtimeGeneration;
+  realtimeTopic = 'realtime:room:' + folder;
+  const url = syncBase().replace(/^http/, 'ws') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(state.sync.key) + '&vsn=1.0.0';
+  try {
+    realtimeSocket = new WebSocket(url);
+  } catch (error) {
+    return;
+  }
+  realtimeSocket.onopen = () => {
+    if (generation !== realtimeGeneration) return;
+    realtimeRef += 1;
+    realtimeJoinRef = String(realtimeRef);
+    realtimeSend({
+      topic: realtimeTopic,
+      event: 'phx_join',
+      payload: { config: { broadcast: { ack: false, self: false }, presence: { key: '' }, postgres_changes: [] } },
+      ref: realtimeJoinRef,
+      join_ref: realtimeJoinRef,
+    });
+    clearInterval(realtimeHeartbeat);
+    realtimeHeartbeat = setInterval(() => {
+      realtimeRef += 1;
+      realtimeSend({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(realtimeRef) });
+    }, 25000);
+  };
+  realtimeSocket.onmessage = (event) => {
+    if (generation !== realtimeGeneration) return;
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch (error) {
+      return;
+    }
+    if (message.event === 'phx_reply' && message.ref === realtimeJoinRef && message.payload && message.payload.status === 'ok') {
+      realtimeReady = true;
+    }
+    if (message.event === 'broadcast' && message.payload && message.payload.event === 'sync') {
+      clearTimeout(realtimeSyncTimer);
+      realtimeSyncTimer = setTimeout(() => syncNow('realtime'), 250);
+    }
+  };
+  realtimeSocket.onclose = () => {
+    if (generation !== realtimeGeneration) return;
+    realtimeReady = false;
+    clearInterval(realtimeHeartbeat);
+    if (!realtimeStopped && state.sync.enabled) {
+      clearTimeout(realtimeRetry);
+      realtimeRetry = setTimeout(() => realtimeStart(), 3000);
+    }
+  };
+  realtimeSocket.onerror = () => {
+    if (generation !== realtimeGeneration) return;
+  };
+}
+
+function realtimePublish() {
+  if (!realtimeReady || !realtimeSocket) return;
+  realtimeRef += 1;
+  realtimeSend({
+    topic: realtimeTopic,
+    event: 'broadcast',
+    payload: { type: 'broadcast', event: 'sync', payload: { at: Date.now() } },
+    ref: String(realtimeRef),
+  });
+}
+
 function scheduleSync(delay) {
   if (!state.sync || !state.sync.enabled) return;
   clearTimeout(syncTimer);
@@ -2793,7 +2902,7 @@ function startSyncPolling() {
   clearInterval(syncPoll);
   syncPoll = setInterval(() => {
     if (document.visibilityState === 'visible' && state.sync.enabled && !syncInFlight) syncNow('poll');
-  }, 5000);
+  }, 10000);
 }
 
 function lastSyncLabel() {
@@ -2911,6 +3020,7 @@ function openSyncSetup(prefill) {
       lastSyncAt: 0,
     };
     resetRoomFolder();
+    realtimeStart();
     save();
     closeSheet();
     setSyncStatus('syncing');
@@ -2983,6 +3093,7 @@ function openSyncDisconnect() {
     onConfirm: () => {
       state.sync.enabled = false;
       state.sync.lastSyncAt = 0;
+      realtimeStop();
       save();
       closeSheet();
       renderUs();
@@ -3018,6 +3129,7 @@ function handleSyncHash() {
         lastSyncAt: 0,
       };
       resetRoomFolder();
+      realtimeStart();
       save();
       closeSheet();
       toast('Подключаемся к общей комнате…');
@@ -3035,7 +3147,10 @@ window.addEventListener('online', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.sync.enabled) syncNow('focus');
+  if (document.visibilityState === 'visible' && state.sync.enabled) {
+    if (!realtimeSocket || realtimeSocket.readyState > 1) realtimeStart();
+    syncNow('focus');
+  }
 });
 
 /* ---------------- boot & events ---------------- */
@@ -3393,7 +3508,10 @@ boot();
 handleProfileHash();
 handleSyncHash();
 startSyncPolling();
-if (state.sync.enabled) setTimeout(() => syncNow('boot'), 600);
+if (state.sync.enabled) {
+  realtimeStart();
+  setTimeout(() => syncNow('boot'), 600);
+}
 setTimeout(() => syncPushRegistration(), 1500);
 
 setInterval(() => {
