@@ -65,9 +65,12 @@
 <div id="main" hidden>
   <header class="topbar">
     <div class="brand"><span class="brand-dot" aria-hidden="true">♥</span> Двое</div>
-    <div class="avatars" aria-hidden="true">
-      <span class="avatar" id="av-me">?</span>
-      <span class="avatar avatar-alt" id="av-partner">?</span>
+    <div class="topbar-right">
+      <button class="pickme-btn" id="pickme" type="button" aria-pressed="false">🎀 <span>Pick me</span></button>
+      <div class="avatars" aria-hidden="true">
+        <span class="avatar" id="av-me">?</span>
+        <span class="avatar avatar-alt" id="av-partner">?</span>
+      </div>
     </div>
   </header>
 
@@ -113,6 +116,23 @@
           <span class="counter-label">«люблю»</span>
         </button>
       </div>
+
+      <article class="card poop-card">
+        <div class="card-top">
+          <span class="eyebrow">💩 Счётчик</span>
+          <span class="hint" id="poop-hint">за последние 24 часа</span>
+        </div>
+        <div class="poop-row">
+          <button class="poop-btn" id="poop-add" type="button">
+            <span class="poop-emoji" aria-hidden="true">💩</span>
+            <span>Покакал</span>
+          </button>
+          <div class="poop-total">
+            <b id="poop-count">0</b>
+            <span id="poop-sub">раз</span>
+          </div>
+        </div>
+      </article>
 
       <article class="card checkin">
         <div class="card-top">

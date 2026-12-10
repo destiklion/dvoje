@@ -29,14 +29,17 @@ const formatFull = (date) => dateFull.format(date).replace(' г.', '');
 const esc = (value = '') =>
   String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
-function plural(n, forms) {
+function pluralWord(n, forms) {
   const abs = Math.abs(n);
   const n10 = abs % 10;
   const n100 = abs % 100;
-  let word = forms[2];
-  if (n10 === 1 && n100 !== 11) word = forms[0];
-  else if (n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20)) word = forms[1];
-  return numberFmt.format(n) + ' ' + word;
+  if (n10 === 1 && n100 !== 11) return forms[0];
+  if (n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20)) return forms[1];
+  return forms[2];
+}
+
+function plural(n, forms) {
+  return numberFmt.format(n) + ' ' + pluralWord(n, forms);
 }
 
 const COUNTERS = {
@@ -131,6 +134,8 @@ function blankState() {
     start: '',
     theme: 'auto',
     accent: 'rose',
+    kawaii: false,
+    poop: { count: 0, startedAt: 0 },
     deviceId: uid(),
     profileUpdatedAt: 0,
     counters: {},
@@ -188,6 +193,8 @@ function normalize(raw) {
     deviceId,
     theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
     accent: ['rose', 'lilac', 'ocean'].includes(raw.accent) ? raw.accent : 'rose',
+    kawaii: Boolean(raw.kawaii),
+    poop: { count: Number(raw.poop && raw.poop.count) || 0, startedAt: Number(raw.poop && raw.poop.startedAt) || 0 },
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
     counters,
     checkins: raw.checkins && typeof raw.checkins === 'object' ? raw.checkins : {},
@@ -445,6 +452,7 @@ function applyTheme() {
   const dark = state.theme === 'dark' || (state.theme === 'auto' && themeMedia.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.accent = state.accent || 'rose';
+  document.documentElement.dataset.style = state.kawaii ? 'kawaii' : 'default';
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = dark ? '#120D11' : '#FBF6F2';
 }
@@ -713,6 +721,73 @@ function renderChrome() {
   $('#av-me').textContent = initials(state.me);
   $('#av-partner').textContent = initials(state.partner);
   document.title = state.me && state.partner ? state.me + ' и ' + state.partner + ' — Двое' : 'Двое — наше приложение';
+  const pick = $('#pickme');
+  if (pick) {
+    pick.classList.toggle('is-on', Boolean(state.kawaii));
+    pick.setAttribute('aria-pressed', String(Boolean(state.kawaii)));
+    const label = pick.querySelector('span');
+    if (label) label.textContent = state.kawaii ? 'Pick me 💖' : 'Pick me';
+  }
+}
+
+function poopLeft() {
+  const poop = state.poop || {};
+  if (!poop.startedAt || !poop.count) return 0;
+  return Math.max(0, poop.startedAt + 86400000 - Date.now());
+}
+
+function formatDuration(ms) {
+  const minutes = Math.max(1, Math.ceil(ms / 60000));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours) return hours + ' ч' + (rest ? ' ' + rest + ' мин' : '');
+  return rest + ' мин';
+}
+
+function renderPoop() {
+  const countNode = $('#poop-count');
+  if (!countNode) return;
+  const left = poopLeft();
+  const count = left > 0 ? state.poop.count : 0;
+  const hint = $('#poop-hint');
+  const sub = $('#poop-sub');
+  countNode.textContent = numberFmt.format(count);
+  if (hint) hint.textContent = left > 0 ? 'обнулится через ' + formatDuration(left) : 'за последние 24 часа';
+  if (sub) sub.textContent = pluralWord(count, ['раз', 'раза', 'раз']);
+}
+
+function poopBurst(button) {
+  const rect = button.getBoundingClientRect();
+  for (let i = 0; i < 5; i += 1) {
+    const particle = document.createElement('span');
+    particle.className = 'poop-particle';
+    particle.textContent = '💩';
+    particle.style.left = rect.left + rect.width / 2 + 'px';
+    particle.style.top = rect.top + rect.height / 2 + 'px';
+    particle.style.setProperty('--dx', Math.round(Math.random() * 80 - 40) + 'px');
+    particle.style.animationDelay = i * 50 + 'ms';
+    document.body.appendChild(particle);
+    setTimeout(() => particle.remove(), 1300);
+  }
+}
+
+function addPoop(button) {
+  const now = Date.now();
+  let poop = state.poop || { count: 0, startedAt: 0 };
+  if (!poop.startedAt || now - poop.startedAt >= 86400000) poop = { count: 0, startedAt: now };
+  poop.count += 1;
+  state.poop = poop;
+  saveQuiet();
+  renderPoop();
+  poopBurst(button);
+}
+
+function toggleKawaii() {
+  state.kawaii = !state.kawaii;
+  saveQuiet();
+  applyTheme();
+  renderChrome();
+  toast(state.kawaii ? 'Pick me! 💖' : 'Обычный стиль');
 }
 
 function isLocked(memory) {
@@ -812,6 +887,7 @@ function renderHome() {
   $('#compliment-text').textContent = currentCompliment();
   renderFlashback();
   renderCheckin();
+  renderPoop();
   const questionIndex = Math.floor(startOfDay(new Date()).getTime() / 86400000) % QUESTIONS.length;
   const questionNode = $('#question-text');
   if (questionNode) questionNode.textContent = QUESTIONS[questionIndex];
@@ -2623,6 +2699,9 @@ function wire() {
     if (event.target.closest('[data-poster]')) sharePoster();
   });
 
+  on('#pickme', 'click', toggleKawaii);
+  on('#poop-add', 'click', (event) => addPoop(event.currentTarget));
+
   on('#lock-btn', 'click', openLockSheet);
   on('#lock-submit', 'click', tryUnlock);
   on('#lock-input', 'keydown', (event) => {
@@ -2675,6 +2754,10 @@ handleProfileHash();
 handleSyncHash();
 startSyncPolling();
 if (state.sync.enabled) setTimeout(() => syncNow('boot'), 600);
+
+setInterval(() => {
+  if (document.visibilityState === 'visible') renderPoop();
+}, 60000);
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   window.addEventListener('load', () => {

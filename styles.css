@@ -1496,3 +1496,178 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
     radial-gradient(55% 42% at 8% 0%, rgba(190, 60, 90, 0.20), transparent 72%),
     radial-gradient(45% 38% at 102% 16%, rgba(200, 100, 60, 0.16), transparent 72%);
 }
+
+/* ---------- pick me / kawaii ---------- */
+
+.topbar-right { display: flex; align-items: center; gap: 8px; }
+
+.pickme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.pickme-btn.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+[data-style="kawaii"] .pickme-btn {
+  border-color: #ff77b7;
+  color: #e6006e;
+  background: #ffe3f1;
+}
+
+/* kawaii palette */
+[data-style="kawaii"] {
+  --bg: #fff0f8;
+  --surface: #ffffff;
+  --surface-2: #ffe6f4;
+  --ink: #5b2442;
+  --muted: #b06a91;
+  --line: rgba(255, 61, 154, 0.2);
+  --accent: #ff3d9a;
+  --accent-2: #ff9ed2;
+  --accent-soft: #ffd9ec;
+  --field: #ffe9f6;
+  --hero: linear-gradient(140deg, #ff5fae 0%, #ff8fc7 55%, #ffc1e3 100%);
+  --shadow-card: 0 16px 34px -24px rgba(255, 61, 154, 0.55);
+  --shadow-float: 0 20px 45px -20px rgba(255, 61, 154, 0.5);
+  --serif: "Chalkboard SE", "Comic Sans MS", "Marker Felt", ui-rounded, "Segoe UI", sans-serif;
+}
+
+[data-style="kawaii"] body {
+  font-family: "Chalkboard SE", "Comic Sans MS", "Marker Felt", -apple-system, BlinkMacSystemFont, sans-serif;
+  background-image:
+    radial-gradient(circle at 12% 18%, rgba(255, 145, 200, 0.22) 0 6px, transparent 7px),
+    radial-gradient(circle at 82% 30%, rgba(255, 145, 200, 0.18) 0 8px, transparent 9px),
+    radial-gradient(circle at 30% 82%, rgba(255, 145, 200, 0.2) 0 5px, transparent 6px);
+  background-size: 180px 180px, 220px 220px, 160px 160px;
+}
+
+[data-style="kawaii"] .ambient {
+  background:
+    radial-gradient(55% 42% at 8% 0%, rgba(255, 150, 200, 0.5), transparent 72%),
+    radial-gradient(45% 38% at 102% 16%, rgba(255, 190, 220, 0.45), transparent 72%),
+    radial-gradient(60% 45% at 50% 104%, rgba(255, 120, 180, 0.28), transparent 72%);
+}
+
+[data-style="kawaii"] .card,
+[data-style="kawaii"] .counter,
+[data-style="kawaii"] .mini,
+[data-style="kawaii"] .memory,
+[data-style="kawaii"] .date-row,
+[data-style="kawaii"] .stat {
+  border-width: 2px;
+  border-color: #ffd0e6;
+  border-radius: 24px;
+  position: relative;
+}
+
+[data-style="kawaii"] .card::after {
+  content: "🎀";
+  position: absolute;
+  top: -9px;
+  right: 14px;
+  font-size: 17px;
+  pointer-events: none;
+}
+
+[data-style="kawaii"] .section-head h2::before {
+  content: "🎀 ";
+}
+
+[data-style="kawaii"] .hero {
+  border: 3px solid #fff;
+  box-shadow: 0 20px 40px -22px rgba(255, 61, 154, 0.7);
+}
+
+[data-style="kawaii"] .hero::before {
+  content: "🎀";
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  font-size: 26px;
+  opacity: 0.9;
+}
+
+[data-style="kawaii"] .tabbar {
+  border: 2px solid #ffd0e6;
+  background: #fff6fb;
+}
+
+[data-style="kawaii"] .btn-primary {
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ff3d9a, #ff9ed2);
+}
+
+[data-style="kawaii"] .brand {
+  color: #e6006e;
+}
+
+[data-style="kawaii"] .brand-dot { color: #ff3d9a; }
+
+/* poop */
+.poop-card { margin-top: 14px; }
+
+.poop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.poop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--field);
+  border: 1.5px solid var(--line);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: transform 0.12s ease;
+}
+
+.poop-btn:active { transform: scale(0.95); }
+.poop-emoji { font-size: 20px; }
+
+.poop-total { display: flex; align-items: baseline; gap: 6px; }
+.poop-total b { font-family: var(--serif); font-size: 32px; font-weight: 600; line-height: 1; }
+.poop-total span { font-size: 12px; color: var(--muted); }
+
+.poop-particle {
+  position: fixed;
+  z-index: 120;
+  font-size: 18px;
+  pointer-events: none;
+  animation: poopFloat 1s ease-out forwards;
+}
+
+@keyframes poopFloat {
+  0% { opacity: 1; transform: translate(-50%, 0) scale(0.6); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), -70px) scale(1.2); }
+}
+
+[data-style="kawaii"] .lock {
+  background-color: #ffeaf6;
+  background-image:
+    radial-gradient(55% 42% at 8% 0%, rgba(255, 145, 200, 0.55), transparent 72%),
+    radial-gradient(45% 38% at 102% 16%, rgba(255, 190, 220, 0.5), transparent 72%);
+}
+
+[data-style="kawaii"] .lock-card { border: 2px solid #ffd0e6; }
+[data-style="kawaii"] .lock-card input { background: #ffe9f6; border-color: #ffd0e6; }
