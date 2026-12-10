@@ -557,8 +557,6 @@ function nextCompliment() {
   state.day.compliment = index;
   save();
   $('#compliment-text').textContent = currentCompliment();
-  const questionIndex = Math.floor(startOfDay(new Date()).getTime() / 86400000) % QUESTIONS.length;
-  $('#question-text').textContent = QUESTIONS[questionIndex];
 }
 
 /* ---------------- toast ---------------- */
@@ -632,6 +630,8 @@ function renderHome() {
   }
 
   $('#compliment-text').textContent = currentCompliment();
+  const questionIndex = Math.floor(startOfDay(new Date()).getTime() / 86400000) % QUESTIONS.length;
+  $('#question-text').textContent = QUESTIONS[questionIndex];
 
   const event = nextEvent();
   const holder = $('#next-event');
