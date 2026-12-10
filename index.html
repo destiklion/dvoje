@@ -27,6 +27,16 @@
 <body>
 <div class="ambient" aria-hidden="true"></div>
 
+<section id="lock" class="lock" hidden>
+  <div class="lock-card">
+    <div class="brand brand-lg"><span class="brand-dot" aria-hidden="true">♥</span> Двое</div>
+    <p class="lock-title">Введите код</p>
+    <input id="lock-input" type="password" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="Код доступа">
+    <button class="btn btn-primary" id="lock-submit" type="button">Открыть</button>
+    <p class="fine" id="lock-error"></p>
+  </div>
+</section>
+
 <section id="welcome" class="welcome" hidden>
   <div class="welcome-card">
     <div class="brand brand-lg"><span class="brand-dot" aria-hidden="true">♥</span> Двое</div>
@@ -80,6 +90,8 @@
         </div>
       </article>
 
+      <div id="flashback"></div>
+
       <div class="section-head">
         <h2>Нежность</h2>
         <span class="hint">нажми, чтобы добавить</span>
@@ -101,6 +113,15 @@
           <span class="counter-label">«люблю»</span>
         </button>
       </div>
+
+      <article class="card checkin">
+        <div class="card-top">
+          <span class="eyebrow">Как ты сегодня?</span>
+          <span class="hint" id="checkin-partner"></span>
+        </div>
+        <div class="mood-row checkin-row" id="checkin-moods"></div>
+        <p class="micro" id="checkin-hint"></p>
+      </article>
 
       <article class="card compliment">
         <div class="card-top">
@@ -230,6 +251,13 @@
           </div>
           <input type="file" id="import-file" accept="application/json,.json" hidden>
           <p class="micro">Профиль — только имена и дата начала. Воспоминания и фото не отправляются.</p>
+        </div>
+        <div class="row column">
+          <span>Защита</span>
+          <div class="actions">
+            <button class="btn btn-soft small" id="lock-btn" type="button">Код-пароль</button>
+          </div>
+          <p class="micro" id="lock-status"></p>
         </div>
         <button class="danger-link" id="reset-btn" type="button">Стереть все данные</button>
       </article>

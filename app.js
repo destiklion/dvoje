@@ -44,6 +44,8 @@ const MOODS = ['🥰', '😂', '🌅', '🍕', '🎬', '✈️', '🌙', '✨', 
 const DATE_EMOJI = ['🎂', '💍', '✈️', '🎓', '🏠', '🎄', '🌷', '🎉', '🐾', '❤️', '🍽️', '🎶'];
 const DEFAULT_MOOD = '✨';
 const REACTIONS = ['❤️', '🔥', '😂', '😍'];
+const CHECKIN_MOODS = ['🥰', '😊', '😐', '😴', '🥲'];
+const LOCK_KEY = 'dvoje.lock';
 
 const QUESTIONS = [
   'Каким был самый счастливый день за последний месяц?',
@@ -127,6 +129,7 @@ function blankState() {
     deviceId: uid(),
     profileUpdatedAt: 0,
     counters: {},
+    checkins: {},
     memories: [],
     dates: [],
     plans: [],
@@ -182,6 +185,7 @@ function normalize(raw) {
     accent: ['rose', 'lilac', 'ocean'].includes(raw.accent) ? raw.accent : 'rose',
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
     counters,
+    checkins: raw.checkins && typeof raw.checkins === 'object' ? raw.checkins : {},
     memories: normalizeEntities(raw.memories),
     dates: normalizeEntities(raw.dates),
     plans: normalizeEntities(raw.plans),
@@ -559,6 +563,102 @@ function nextCompliment() {
   $('#compliment-text').textContent = currentCompliment();
 }
 
+/* ---------------- app lock ---------------- */
+
+let lockConfig = null;
+let unlocked = false;
+try {
+  lockConfig = JSON.parse(localStorage.getItem(LOCK_KEY) || 'null');
+} catch (error) {
+  lockConfig = null;
+}
+
+async function hashCode(code, salt) {
+  const data = new TextEncoder().encode(salt + ':' + code);
+  const buffer = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(buffer)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function showLock() {
+  const screen = $('#lock');
+  if (!screen) return;
+  screen.hidden = false;
+  $('#main').hidden = true;
+  $('#welcome').hidden = true;
+  $('#lock-error').textContent = '';
+  const input = $('#lock-input');
+  input.value = '';
+  setTimeout(() => input.focus(), 120);
+}
+
+async function tryUnlock() {
+  if (!lockConfig) return;
+  const code = $('#lock-input').value.trim();
+  const hash = await hashCode(code, lockConfig.salt);
+  if (hash === lockConfig.hash) {
+    unlocked = true;
+    $('#lock').hidden = true;
+    $('#lock-error').textContent = '';
+    boot();
+    return;
+  }
+  $('#lock-error').textContent = 'Неверный код';
+  const card = $('.lock-card');
+  card.classList.remove('shake');
+  void card.offsetWidth;
+  card.classList.add('shake');
+}
+
+function openLockSheet() {
+  const enabled = Boolean(lockConfig);
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>', enabled ? 'Код-пароль включён' : 'Код на вход', '</h2>',
+    '<p class="sheet-sub">',
+    enabled ? 'Код спросят при каждом запуске приложения на этом телефоне.' : 'Поставьте код из 4–8 цифр. Он хранится только на этом телефоне.',
+    '</p>',
+    '<form class="form" novalidate>',
+    '<label class="field"><span>', enabled ? 'Текущий код' : 'Новый код', '</span>',
+    '<input name="code" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="••••"></label>',
+    enabled ? '<p class="micro">Если код забыт, восстановить его нельзя — только стереть данные приложения.</p>' : '',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="submit">', enabled ? 'Отключить код' : 'Включить код', '</button>',
+    '<button class="btn btn-ghost" type="button" data-cancel>Отмена</button>',
+    '</div></form>'
+  );
+  wrap.querySelector('[data-cancel]').addEventListener('click', closeSheet);
+  wrap.querySelector('form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const code = String(new FormData(event.target).get('code') || '').trim();
+    if (!/^\d{4,8}$/.test(code)) {
+      toast('Код — от 4 до 8 цифр');
+      return;
+    }
+    if (enabled) {
+      const hash = await hashCode(code, lockConfig.salt);
+      if (hash !== lockConfig.hash) {
+        toast('Неверный код');
+        return;
+      }
+      localStorage.removeItem(LOCK_KEY);
+      lockConfig = null;
+      unlocked = true;
+      closeSheet();
+      renderUs();
+      toast('Код отключён');
+      return;
+    }
+    const salt = Array.from(crypto.getRandomValues(new Uint8Array(8))).map((b) => b.toString(16).padStart(2, '0')).join('');
+    lockConfig = { salt, hash: await hashCode(code, salt) };
+    localStorage.setItem(LOCK_KEY, JSON.stringify(lockConfig));
+    unlocked = true;
+    closeSheet();
+    renderUs();
+    toast('Код включён');
+  });
+  showSheet(wrap);
+}
+
 /* ---------------- toast ---------------- */
 
 let toastTimer = null;
@@ -609,6 +709,76 @@ function renderChrome() {
   document.title = state.me && state.partner ? state.me + ' и ' + state.partner + ' — Двое' : 'Двое — наше приложение';
 }
 
+function isLocked(memory) {
+  return Boolean(memory && memory.openAt && memory.openAt > iso());
+}
+
+function flashbackMemory() {
+  const today = startOfDay(new Date());
+  const target = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate());
+  let best = null;
+  let bestDiff = 4;
+  for (const memory of state.memories) {
+    if (!memory || memory.deleted || isLocked(memory) || !memory.date) continue;
+    const diff = Math.abs(daysBetween(parseISO(memory.date), target));
+    if (diff < bestDiff) {
+      best = memory;
+      bestDiff = diff;
+    }
+  }
+  return best;
+}
+
+function renderFlashback() {
+  const holder = $('#flashback');
+  if (!holder) return;
+  const memory = flashbackMemory();
+  if (!memory) {
+    holder.innerHTML = '';
+    return;
+  }
+  const thumb = memory.photo || memory.photoUrl
+    ? '<span class="flashback-thumb">' + photoTag(memory, '') + '</span>'
+    : '<span class="flashback-thumb" aria-hidden="true">' + (memory.mood || '✨') + '</span>';
+  holder.innerHTML = j(
+    '<button class="flashback-card" type="button" data-flashback="', esc(memory.id), '">',
+    thumb,
+    '<span class="flashback-body">',
+    '<span class="flashback-label">Год назад</span>',
+    '<span class="flashback-title">', esc(memory.title), '</span>',
+    '<span class="flashback-date">', formatMemoryDate(memory.date), '</span>',
+    '</span>',
+    '</button>'
+  );
+}
+
+function checkinMood(device) {
+  const entry = (state.checkins || {})[device];
+  return entry && entry.date === iso() ? entry.mood : '';
+}
+
+function renderCheckin() {
+  const holder = $('#checkin-moods');
+  if (!holder) return;
+  const mine = checkinMood(state.deviceId);
+  let partnerMood = '';
+  for (const device of Object.keys(state.checkins || {})) {
+    if (device === state.deviceId) continue;
+    const mood = checkinMood(device);
+    if (mood) partnerMood = mood;
+  }
+  $('#checkin-partner').textContent = partnerMood ? state.partner + ' ' + partnerMood : '';
+  holder.innerHTML = CHECKIN_MOODS.map((mood) =>
+    j(
+      '<button class="mood ', mood === mine ? 'is-active' : '', '" type="button" data-checkin="', mood,
+      '" aria-pressed="', String(mood === mine), '">', mood, '</button>'
+    )
+  ).join('');
+  $('#checkin-hint').textContent = mine
+    ? 'Твоё настроение сегодня: ' + mine
+    : 'Отметь настроение — вторая половинка увидит.';
+}
+
 function renderHome() {
   $('#hello').textContent = greeting();
   const todayText = weekdayFmt.format(new Date());
@@ -630,6 +800,8 @@ function renderHome() {
   }
 
   $('#compliment-text').textContent = currentCompliment();
+  renderFlashback();
+  renderCheckin();
   const questionIndex = Math.floor(startOfDay(new Date()).getTime() / 86400000) % QUESTIONS.length;
   $('#question-text').textContent = QUESTIONS[questionIndex];
 
@@ -673,6 +845,18 @@ function sortMemories(a, b) {
 }
 
 function miniMemoryMarkup(memory) {
+  if (isLocked(memory)) {
+    return j(
+      '<button class="mini" type="button" data-open-memory="', esc(memory.id), '">',
+      '<span class="mini-thumb" aria-hidden="true">🔒</span>',
+      '<span class="mini-body">',
+      '<span class="mini-title">Капсула времени</span>',
+      '<span class="mini-date">откроется ', formatFull(parseISO(memory.openAt)), '</span>',
+      '</span>',
+      '<span class="mini-arrow" aria-hidden="true">›</span>',
+      '</button>'
+    );
+  }
   const thumb = memory.photo || memory.photoUrl
     ? '<span class="mini-thumb">' + photoTag(memory, '') + '</span>'
     : '<span class="mini-thumb" aria-hidden="true">' + (memory.mood || '📷') + '</span>';
@@ -708,6 +892,14 @@ function renderFeed() {
   list.hidden = memories.length === 0;
   list.innerHTML = memories
     .map((memory) => {
+      if (isLocked(memory)) {
+        return j(
+          '<button class="memory locked" type="button" data-open-memory="', esc(memory.id), '">',
+          '<span class="memory-lock"><span class="lock-emoji" aria-hidden="true">🔒</span>',
+          '<span><b>Капсула времени</b><small>откроется ', formatFull(parseISO(memory.openAt)), '</small></span></span>',
+          '</button>'
+        );
+      }
       const photo = photoTag(memory, 'memory-photo');
       const text = memory.text ? '<span class="memory-text">' + esc(memory.text) + '</span>' : '';
       const reactions = reactionSummary(memory);
@@ -791,11 +983,109 @@ function renderSummary() {
   const plans = state.plans.filter((plan) => !plan.deleted);
   const done = plans.filter((plan) => plan.done).length;
   card.innerHTML = j(
-    '<div class="card-top"><h2>Ваша история в цифрах</h2></div>',
+    '<div class="card-top"><h2>Ваша история в цифрах</h2><button class="link" type="button" data-poster>постер</button></div>',
     '<div class="summary-row"><span>Воспоминаний с фото</span><b>', numberFmt.format(withPhoto), '</b></div>',
     '<div class="summary-row"><span>Самый тёплый месяц</span><b>', esc(topLabel), topCount ? ' · ' + topCount : '', '</b></div>',
     '<div class="summary-row"><span>Планов выполнено</span><b>', done, ' / ', plans.length, '</b></div>'
   );
+}
+
+function drawHeart(ctx, x, y, size, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  const top = y - size * 0.35;
+  ctx.moveTo(x, y + size * 0.55);
+  ctx.bezierCurveTo(x - size * 1.1, y - size * 0.15, x - size * 0.55, top - size * 0.45, x, top + size * 0.1);
+  ctx.bezierCurveTo(x + size * 0.55, top - size * 0.45, x + size * 1.1, y - size * 0.15, x, y + size * 0.55);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+async function sharePoster() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1080;
+  canvas.height = 1350;
+  const ctx = canvas.getContext('2d');
+  const styles = getComputedStyle(document.documentElement);
+  const accent = styles.getPropertyValue('--accent').trim() || '#D9435F';
+  const accent2 = styles.getPropertyValue('--accent-2').trim() || '#F07A5A';
+  const gradient = ctx.createLinearGradient(0, 0, 1080, 1350);
+  gradient.addColorStop(0, accent);
+  gradient.addColorStop(1, accent2);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 1080, 1350);
+
+  drawHeart(ctx, 900, 250, 150, 0.12);
+  drawHeart(ctx, 120, 1120, 220, 0.10);
+  drawHeart(ctx, 980, 1180, 90, 0.14);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.font = '600 26px -apple-system, Helvetica, sans-serif';
+  ctx.fillText('Д В О Е', 80, 120);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 58px Georgia, serif';
+  ctx.fillText(state.me + ' и ' + state.partner, 80, 250);
+
+  ctx.font = '600 230px Georgia, serif';
+  ctx.fillText(numberFmt.format(daysTogether()), 72, 600);
+
+  ctx.font = '400 56px Georgia, serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillText('дней вместе', 80, 680);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(80, 790);
+  ctx.lineTo(1000, 790);
+  ctx.stroke();
+
+  const memories = state.memories.filter((item) => !item.deleted && !isLocked(item));
+  const withPhoto = memories.filter((item) => item.photoUrl || item.photo).length;
+  const stats = [
+    [numberFmt.format(memories.length), 'воспоминаний'],
+    [numberFmt.format(withPhoto), 'с фотографиями'],
+    [numberFmt.format(counterTotal('hug') + counterTotal('kiss')), 'нежностей'],
+  ];
+  stats.forEach((stat, index) => {
+    const x = 80 + index * 320;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '600 64px Georgia, serif';
+    ctx.fillText(stat[0], x, 910);
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    ctx.font = '400 26px -apple-system, Helvetica, sans-serif';
+    ctx.fillText(stat[1], x, 955);
+  });
+
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.font = '400 26px -apple-system, Helvetica, sans-serif';
+  ctx.fillText('наша история · ' + new Date().getFullYear(), 80, 1250);
+
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.95));
+  if (!blob) {
+    toast('Не получилось собрать постер');
+    return;
+  }
+  const file = new File([blob], 'dvoje-itogi.png', { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: 'Наши итоги' });
+      return;
+    } catch (error) {}
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'dvoje-itogi.png';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast('Постер сохранён в файлы');
 }
 
 function reactionButtonsMarkup(memory) {
@@ -870,6 +1160,8 @@ function renderUs() {
   $$('#accent-switch button').forEach((button) => {
     button.classList.toggle('is-active', button.dataset.accentValue === state.accent);
   });
+  const lockStatus = $('#lock-status');
+  if (lockStatus) lockStatus.textContent = lockConfig ? 'Включён: код спросят при запуске приложения.' : 'Выключен. Можно поставить код на вход.';
   renderSummary();
   renderSync();
 }
@@ -954,6 +1246,9 @@ function openMemorySheet(memory) {
     '<label class="field"><span>Что запомнилось</span>',
     '<textarea name="text" maxlength="1200" placeholder="Пара строк для памяти...">',
     memory ? esc(memory.text) : '', '</textarea></label>',
+    '<label class="field"><span>Капсула времени (необязательно)</span>',
+    '<input name="openAt" type="date" value="', memory && memory.openAt ? esc(memory.openAt) : '', '"></label>',
+    '<p class="micro">Если выбрать дату в будущем, воспоминание будет закрыто до неё.</p>',
     '<div class="field"><span>Настроение</span><div class="mood-row" data-moods>',
     MOODS.map((mood) =>
       j(
@@ -1051,6 +1346,7 @@ function openMemorySheet(memory) {
     const title = String(data.get('title') || '').trim();
     const date = String(data.get('date') || '').trim();
     const text = String(data.get('text') || '').trim();
+    const openAt = String(data.get('openAt') || '').trim();
     if (!title) {
       toast('Добавьте заголовок');
       form.querySelector('[name="title"]').focus();
@@ -1083,6 +1379,7 @@ function openMemorySheet(memory) {
       mood: draft.mood,
       photo: hasPhoto,
       photoUrl: hasPhoto ? (draft.photoData ? '' : (memory && memory.photoUrl) || '') : '',
+      openAt: openAt && openAt > iso() ? openAt : '',
       reactions: memory && memory.reactions ? memory.reactions : {},
       createdAt: memory ? memory.createdAt : Date.now(),
       updatedAt: Date.now(),
@@ -1106,7 +1403,49 @@ function openMemorySheet(memory) {
   showSheet(wrap);
 }
 
+function openLockedDetail(memory) {
+  const days = Math.max(0, daysBetween(startOfDay(new Date()), parseISO(memory.openAt)));
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Капсула времени</h2>',
+    '<p class="sheet-sub">Это воспоминание откроется ', formatFull(parseISO(memory.openAt)), '. Осталось ',
+    plural(days, ['день', 'дня', 'дней']), '.</p>',
+    '<div class="memory-lock"><span class="lock-emoji" aria-hidden="true">🔒</span>',
+    '<span><b>Пока закрыто</b><small>Терпение — и будет сюрприз.</small></span></div>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-ghost sheet-danger" type="button" data-delete>Удалить</button>',
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelector('[data-delete]').addEventListener('click', () => {
+    confirmSheet({
+      title: 'Удалить капсулу?',
+      text: 'Она исчезнет навсегда и не откроется.',
+      confirmLabel: 'Удалить',
+      onConfirm: async () => {
+        const target = state.memories.find((item) => item.id === memory.id);
+        if (target) {
+          target.deleted = true;
+          target.updatedAt = Date.now();
+        }
+        save();
+        await removeRemotePhoto(memory);
+        await delPhoto(memory.id);
+        closeSheet();
+        renderAll();
+        toast('Капсула удалена');
+      },
+    });
+  });
+  showSheet(wrap);
+}
+
 function openMemoryDetail(memory) {
+  if (isLocked(memory)) {
+    openLockedDetail(memory);
+    return;
+  }
   const wrap = document.createElement('div');
   wrap.innerHTML = j(
     '<h2>', esc(memory.title), '</h2>',
@@ -1564,6 +1903,7 @@ function payloadOf(source) {
     start: source.start || '',
     profileUpdatedAt: Number(source.profileUpdatedAt) || 0,
     counters: source.counters || {},
+    checkins: source.checkins || {},
     memories: (source.memories || []).map((item) => ({ ...item })),
     dates: (source.dates || []).map((item) => ({ ...item })),
     plans: (source.plans || []).map((item) => ({ ...item })),
@@ -1583,12 +1923,20 @@ function fromPayload(payload) {
       love: Number(part.love) || 0,
     };
   }
+  const checkins = {};
+  const rawCheckins = payload.checkins && typeof payload.checkins === 'object' ? payload.checkins : {};
+  for (const device of Object.keys(rawCheckins)) {
+    const entry = rawCheckins[device];
+    if (!entry || !entry.date) continue;
+    checkins[device] = { date: String(entry.date), mood: String(entry.mood || '') };
+  }
   return {
     me: String(payload.me || ''),
     partner: String(payload.partner || ''),
     start: String(payload.start || ''),
     profileUpdatedAt: Number(payload.profileUpdatedAt) || 0,
     counters,
+    checkins,
     memories: normalizeEntities(payload.memories),
     dates: normalizeEntities(payload.dates),
     plans: normalizeEntities(payload.plans),
@@ -1621,6 +1969,15 @@ function mergeStates(local, remote) {
       };
     }
   }
+  const checkins = {};
+  for (const source of [local, remote]) {
+    for (const device of Object.keys(source.checkins || {})) {
+      const entry = source.checkins[device];
+      if (!entry || !entry.date) continue;
+      const prev = checkins[device];
+      if (!prev || entry.date > prev.date) checkins[device] = { date: String(entry.date), mood: String(entry.mood || '') };
+    }
+  }
   return {
     ...local,
     me: profile.me,
@@ -1628,6 +1985,7 @@ function mergeStates(local, remote) {
     start: profile.start,
     profileUpdatedAt: profile.profileUpdatedAt,
     counters,
+    checkins,
     memories: mergeMemories(local.memories, remote.memories),
     dates: mergeEntities(local.dates, remote.dates),
     plans: mergeEntities(local.plans, remote.plans),
@@ -2014,6 +2372,10 @@ function showWelcome() {
 
 function boot() {
   applyTheme();
+  if (lockConfig && !unlocked) {
+    showLock();
+    return;
+  }
   if (!hasProfile()) {
     showWelcome();
     return;
@@ -2213,6 +2575,32 @@ function wire() {
   });
 
   $('#calendar-btn').addEventListener('click', downloadCalendar);
+
+  $('#summary-card').addEventListener('click', (event) => {
+    if (event.target.closest('[data-poster]')) sharePoster();
+  });
+
+  $('#lock-btn').addEventListener('click', openLockSheet);
+  $('#lock-submit').addEventListener('click', tryUnlock);
+  $('#lock-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') tryUnlock();
+  });
+
+  $('#checkin-moods').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-checkin]');
+    if (!button) return;
+    state.checkins = state.checkins || {};
+    state.checkins[state.deviceId] = { date: iso(), mood: button.dataset.checkin };
+    save();
+    renderCheckin();
+  });
+
+  $('#flashback').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-flashback]');
+    if (!button) return;
+    const memory = state.memories.find((item) => item.id === button.dataset.flashback);
+    if (memory) openMemoryDetail(memory);
+  });
 
   $('#accent-switch').addEventListener('click', (event) => {
     const button = event.target.closest('[data-accent-value]');
