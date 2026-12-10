@@ -110,6 +110,14 @@
         <p id="compliment-text"></p>
       </article>
 
+      <article class="card question">
+        <div class="card-top">
+          <span class="eyebrow">Вопрос дня</span>
+          <span class="hint">для вас двоих</span>
+        </div>
+        <p id="question-text"></p>
+      </article>
+
       <div id="next-event"></div>
 
       <div class="section-head">
@@ -127,6 +135,10 @@
         </button>
       </div>
       <p class="view-sub" id="feed-sub"></p>
+      <div class="search-wrap">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="feed-search" type="search" placeholder="Поиск по воспоминаниям" autocomplete="off" aria-label="Поиск по воспоминаниям">
+      </div>
       <div id="feed-list" class="feed"></div>
       <div id="feed-empty" class="empty" hidden>
         <div class="empty-heart" aria-hidden="true">♥</div>
@@ -145,6 +157,7 @@
       <p class="view-sub">Самое важное — всегда на виду.</p>
       <div id="anniversary" class="anniversary-card"></div>
       <div id="dates-list" class="date-list"></div>
+      <button class="btn btn-soft calendar-btn" id="calendar-btn" type="button">Добавить даты в календарь</button>
       <button class="btn btn-ghost" id="add-date-2" type="button">Добавить дату</button>
     </section>
 
@@ -153,6 +166,8 @@
       <p class="view-sub" id="us-sub"></p>
 
       <div class="stats" id="stats"></div>
+
+      <article class="card summary" id="summary-card"></article>
 
       <article class="card plans">
         <div class="card-top">
@@ -196,6 +211,14 @@
             <button type="button" data-theme-value="auto">Авто</button>
             <button type="button" data-theme-value="light">Светлая</button>
             <button type="button" data-theme-value="dark">Тёмная</button>
+          </div>
+        </div>
+        <div class="row column">
+          <span>Цвет</span>
+          <div class="segmented accents" id="accent-switch" role="group" aria-label="Цвет приложения">
+            <button type="button" data-accent-value="rose"><span class="dot rose"></span>Роза</button>
+            <button type="button" data-accent-value="lilac"><span class="dot lilac"></span>Сирень</button>
+            <button type="button" data-accent-value="ocean"><span class="dot ocean"></span>Океан</button>
           </div>
         </div>
         <div class="row column">

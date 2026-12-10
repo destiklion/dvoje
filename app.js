@@ -43,6 +43,40 @@ const COUNTERS = {
 const MOODS = ['🥰', '😂', '🌅', '🍕', '🎬', '✈️', '🌙', '✨', '🏡', '🎁'];
 const DATE_EMOJI = ['🎂', '💍', '✈️', '🎓', '🏠', '🎄', '🌷', '🎉', '🐾', '❤️', '🍽️', '🎶'];
 const DEFAULT_MOOD = '✨';
+const REACTIONS = ['❤️', '🔥', '😂', '😍'];
+
+const QUESTIONS = [
+  'Каким был самый счастливый день за последний месяц?',
+  'Что ты хочешь, чтобы мы сделали вместе в этом году?',
+  'За что ты благодарен(на) мне сегодня?',
+  'Какой момент из нашей истории ты пересматриваешь чаще всего?',
+  'Что тебе сейчас нужно от меня больше всего?',
+  'Какой фильм или сериал нам стоит посмотреть вместе?',
+  'Где ты хочешь проснуться вместе хотя бы раз?',
+  'Что в тебе изменилось с тех пор, как мы познакомились?',
+  'Какая мелочь от меня делает твой день лучше?',
+  'О чём ты мечтал(а), но пока никому не рассказывал(а)?',
+  'Какой у нас был самый смешной провал?',
+  'Что бы ты хотел(а) повторить из первых месяцев?',
+  'Каким ты видишь наше обычное утро через пять лет?',
+  'Что мы давно откладываем и пора уже сделать?',
+  'За что ты ценишь наших друзей?',
+  'Что тебе помогает, когда становится тяжело?',
+  'Какой запах, звук или место напоминает тебе обо мне?',
+  'Что было самым неожиданным в наших отношениях?',
+  'Как мы можем сделать следующий месяц ярче?',
+  'Кого из наших близких стоит навестить вместе?',
+  'Что ты хотел(а) бы сказать себе пять лет назад?',
+  'Какая у нас самая сильная команда в делах?',
+  'Что тебе нравится в том, как мы ссоримся и миримся?',
+  'Какой подарок запомнился тебе больше всего?',
+  'Где нам стоит встретить следующую годовщину?',
+  'Что мы можем сделать полезного для нас двоих уже на этой неделе?',
+  'Какая музыка у тебя связана со мной?',
+  'Что тебе важно слышать от меня чаще?',
+  'Если бы у нас был свободный день без дел — как бы мы его провели?',
+  'За что ты любишь нашу жизнь именно такой, какая она есть?',
+];
 
 const SYNC_DEFAULTS = {
   url: 'https://bvoyxvpuozhqgicwhyvo.supabase.co',
@@ -89,6 +123,7 @@ function blankState() {
     partner: '',
     start: '',
     theme: 'auto',
+    accent: 'rose',
     deviceId: uid(),
     profileUpdatedAt: 0,
     counters: {},
@@ -109,6 +144,9 @@ function normalizeEntities(list) {
       ...item,
       updatedAt: Number(item.updatedAt) || Number(item.createdAt) || 0,
       deleted: Boolean(item.deleted),
+      reactions: item.reactions && typeof item.reactions === 'object' ? item.reactions : {},
+      photoUrl: typeof item.photoUrl === 'string' ? item.photoUrl : '',
+      photo: Boolean(item.photo || item.photoUrl),
     }));
 }
 
@@ -141,6 +179,7 @@ function normalize(raw) {
     ...raw,
     deviceId,
     theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
+    accent: ['rose', 'lilac', 'ocean'].includes(raw.accent) ? raw.accent : 'rose',
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
     counters,
     memories: normalizeEntities(raw.memories),
@@ -264,6 +303,131 @@ async function compressImage(file, maxSide = 1400, quality = 0.82) {
   return canvas.toDataURL('image/jpeg', quality);
 }
 
+function dataUrlToBlob(dataUrl) {
+  const parts = String(dataUrl).split(',');
+  const meta = parts[0] || '';
+  const mimeMatch = meta.match(/data:([^;]+)/);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const binary = atob(parts[1] || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+let roomFolderPromise = null;
+
+function resetRoomFolder() {
+  roomFolderPromise = null;
+}
+
+function syncBase() {
+  return String(state.sync.url || '').replace(/\/+$/, '');
+}
+
+function syncHeaders() {
+  return {
+    apikey: state.sync.key,
+    Authorization: 'Bearer ' + state.sync.key,
+  };
+}
+
+function roomFolder() {
+  if (!roomFolderPromise) {
+    const seed = state.sync.code || 'local';
+    roomFolderPromise = crypto.subtle
+      .digest('SHA-256', new TextEncoder().encode(seed))
+      .then((buffer) => Array.from(new Uint8Array(buffer)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16))
+      .catch(() => 'local');
+  }
+  return roomFolderPromise;
+}
+
+async function uploadPhoto(memory) {
+  if (!state.sync.enabled) return '';
+  const data = await getPhoto(memory.id);
+  if (!data) return '';
+  const folder = await roomFolder();
+  const path = folder + '/' + memory.id + '.jpg';
+  const response = await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
+    method: 'POST',
+    headers: { ...syncHeaders(), 'Content-Type': 'image/jpeg', 'x-upsert': 'true' },
+    body: dataUrlToBlob(data),
+  });
+  if (!response.ok) throw new Error('photo upload ' + response.status);
+  return syncBase() + '/storage/v1/object/public/memories/' + path;
+}
+
+async function removeRemotePhoto(memory) {
+  if (!memory || !memory.photoUrl || !state.sync.enabled) return;
+  try {
+    const folder = await roomFolder();
+    const path = folder + '/' + memory.id + '.jpg';
+    await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
+      method: 'DELETE',
+      headers: syncHeaders(),
+    });
+  } catch (error) {}
+}
+
+async function uploadPendingPhotos() {
+  if (!state.sync.enabled) return false;
+  let changed = false;
+  for (const memory of state.memories) {
+    if (!memory || memory.deleted || !memory.photo || memory.photoUrl) continue;
+    try {
+      const url = await uploadPhoto(memory);
+      if (url) {
+        memory.photoUrl = url;
+        memory.updatedAt = Date.now();
+        changed = true;
+      }
+    } catch (error) {}
+  }
+  if (changed) saveQuiet();
+  return changed;
+}
+
+function photoTag(memory, className) {
+  if (!memory) return '';
+  if (memory.photoUrl) return '<img class="' + className + '" src="' + esc(memory.photoUrl) + '" alt="">';
+  if (memory.photo) return '<img class="' + className + '" data-photo="' + esc(memory.id) + '" alt="">';
+  return '';
+}
+
+function reactionSummary(memory) {
+  const counts = new Map();
+  for (const emoji of Object.values(memory.reactions || {})) {
+    if (!emoji) continue;
+    counts.set(emoji, (counts.get(emoji) || 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map((entry) => (entry[1] > 1 ? entry[0] + ' ' + entry[1] : entry[0]))
+    .join('  ');
+}
+
+function mergeMemories(localList, remoteList) {
+  const map = new Map();
+  const all = [...(localList || []), ...(remoteList || [])];
+  for (const item of all) {
+    if (!item || !item.id) continue;
+    const prev = map.get(item.id);
+    if (!prev) {
+      map.set(item.id, item);
+      continue;
+    }
+    const newer = (Number(item.updatedAt) || 0) > (Number(prev.updatedAt) || 0) ? item : prev;
+    const older = newer === item ? prev : item;
+    const merged = {
+      ...newer,
+      reactions: { ...(older.reactions || {}), ...(newer.reactions || {}) },
+      photoUrl: newer.photoUrl || older.photoUrl || '',
+    };
+    merged.photo = Boolean(merged.photo || merged.photoUrl);
+    map.set(item.id, merged);
+  }
+  return Array.from(map.values());
+}
+
 /* ---------------- theme ---------------- */
 
 const themeMedia = matchMedia('(prefers-color-scheme: dark)');
@@ -271,6 +435,7 @@ const themeMedia = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
   const dark = state.theme === 'dark' || (state.theme === 'auto' && themeMedia.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.accent = state.accent || 'rose';
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = dark ? '#120D11' : '#FBF6F2';
 }
@@ -392,6 +557,8 @@ function nextCompliment() {
   state.day.compliment = index;
   save();
   $('#compliment-text').textContent = currentCompliment();
+  const questionIndex = Math.floor(startOfDay(new Date()).getTime() / 86400000) % QUESTIONS.length;
+  $('#question-text').textContent = QUESTIONS[questionIndex];
 }
 
 /* ---------------- toast ---------------- */
@@ -506,34 +673,44 @@ function sortMemories(a, b) {
 }
 
 function miniMemoryMarkup(memory) {
-  const thumb = memory.photo
-    ? '<span class="mini-thumb"><img data-photo="' + esc(memory.id) + '" alt=""></span>'
+  const thumb = memory.photo || memory.photoUrl
+    ? '<span class="mini-thumb">' + photoTag(memory, '') + '</span>'
     : '<span class="mini-thumb" aria-hidden="true">' + (memory.mood || '📷') + '</span>';
+  const reactions = reactionSummary(memory);
   return j(
     '<button class="mini" type="button" data-open-memory="', esc(memory.id), '">',
     thumb,
     '<span class="mini-body">',
     '<span class="mini-title">', esc(memory.title), '</span>',
-    '<span class="mini-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</span>',
+    '<span class="mini-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', reactions ? ' · ' + reactions : '', '</span>',
     '</span>',
     '<span class="mini-arrow" aria-hidden="true">›</span>',
     '</button>'
   );
 }
 
+let feedQuery = '';
+
 function renderFeed() {
   const list = $('#feed-list');
   const empty = $('#feed-empty');
-  const memories = state.memories.filter((item) => !item.deleted).sort(sortMemories);
-  $('#feed-sub').textContent = memories.length
-    ? plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']) + ' в вашей истории'
-    : 'Ваша общая история — пока с чистого листа.';
+  const query = feedQuery.trim().toLowerCase();
+  const memories = state.memories
+    .filter((item) => !item.deleted)
+    .filter((item) => !query || (item.title + ' ' + (item.text || '')).toLowerCase().includes(query))
+    .sort(sortMemories);
+  $('#feed-sub').textContent = query
+    ? (memories.length ? 'Нашли ' + plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']) : 'Ничего не нашлось')
+    : memories.length
+      ? plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']) + ' в вашей истории'
+      : 'Ваша общая история — пока с чистого листа.';
   empty.hidden = memories.length > 0;
   list.hidden = memories.length === 0;
   list.innerHTML = memories
     .map((memory) => {
-      const photo = memory.photo ? '<img class="memory-photo" data-photo="' + esc(memory.id) + '" alt="">' : '';
+      const photo = photoTag(memory, 'memory-photo');
       const text = memory.text ? '<span class="memory-text">' + esc(memory.text) + '</span>' : '';
+      const reactions = reactionSummary(memory);
       return j(
         '<button class="memory" type="button" data-open-memory="', esc(memory.id), '">',
         photo,
@@ -541,6 +718,7 @@ function renderFeed() {
         '<span class="memory-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</span>',
         '<span class="memory-title">', esc(memory.title), '</span>',
         text,
+        reactions ? '<span class="memory-reactions">' + reactions + '</span>' : '',
         '</span></button>'
       );
     })
@@ -584,6 +762,57 @@ function renderDates() {
       )
     )
     .join('');
+}
+
+function renderSummary() {
+  const card = $('#summary-card');
+  if (!card) return;
+  const memories = state.memories.filter((item) => !item.deleted);
+  const withPhoto = memories.filter((item) => item.photoUrl || item.photo).length;
+  const byMonth = new Map();
+  for (const item of memories) {
+    const key = String(item.date || '').slice(0, 7);
+    if (!key) continue;
+    byMonth.set(key, (byMonth.get(key) || 0) + 1);
+  }
+  let topKey = '';
+  let topCount = 0;
+  byMonth.forEach((count, key) => {
+    if (count > topCount) {
+      topCount = count;
+      topKey = key;
+    }
+  });
+  let topLabel = '—';
+  if (topKey) {
+    const parts = topKey.split('-').map(Number);
+    topLabel = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(new Date(parts[0], parts[1] - 1, 1)).replace(' г.', '');
+  }
+  const plans = state.plans.filter((plan) => !plan.deleted);
+  const done = plans.filter((plan) => plan.done).length;
+  card.innerHTML = j(
+    '<div class="card-top"><h2>Ваша история в цифрах</h2></div>',
+    '<div class="summary-row"><span>Воспоминаний с фото</span><b>', numberFmt.format(withPhoto), '</b></div>',
+    '<div class="summary-row"><span>Самый тёплый месяц</span><b>', esc(topLabel), topCount ? ' · ' + topCount : '', '</b></div>',
+    '<div class="summary-row"><span>Планов выполнено</span><b>', done, ' / ', plans.length, '</b></div>'
+  );
+}
+
+function reactionButtonsMarkup(memory) {
+  const mine = (memory.reactions || {})[state.deviceId] || '';
+  const counts = {};
+  for (const emoji of Object.values(memory.reactions || {})) {
+    if (!emoji) continue;
+    counts[emoji] = (counts[emoji] || 0) + 1;
+  }
+  return REACTIONS.map((emoji) =>
+    j(
+      '<button class="reaction ', emoji === mine ? 'is-mine' : '', '" type="button" data-react="', emoji, '">',
+      emoji,
+      counts[emoji] ? ' <small>' + counts[emoji] + '</small>' : '',
+      '</button>'
+    )
+  ).join('');
 }
 
 function renderUs() {
@@ -638,6 +867,10 @@ function renderUs() {
   $$('#theme-switch button').forEach((button) => {
     button.classList.toggle('is-active', button.dataset.themeValue === state.theme);
   });
+  $$('#accent-switch button').forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.accentValue === state.accent);
+  });
+  renderSummary();
   renderSync();
 }
 
@@ -756,7 +989,9 @@ function openMemorySheet(memory) {
     } else if (draft.photoKept && memory) {
       photoArea.innerHTML = j(
         '<div class="photo-preview">',
-        '<img data-photo="', esc(memory.id), '" alt="Фото воспоминания">',
+        memory.photoUrl
+          ? '<img src="' + esc(memory.photoUrl) + '" alt="Фото воспоминания">'
+          : '<img data-photo="' + esc(memory.id) + '" alt="Фото воспоминания">',
         '<button class="photo-remove" type="button" data-remove-photo aria-label="Убрать фото">✕</button>',
         '</div>'
       );
@@ -828,6 +1063,7 @@ function openMemorySheet(memory) {
 
     const id = memory ? memory.id : uid();
     let hasPhoto = Boolean(draft.photoData) || draft.photoKept;
+    if (!hasPhoto && memory && memory.photoUrl) await removeRemotePhoto(memory);
     if (draft.photoData) {
       try {
         await putPhoto(id, draft.photoData);
@@ -846,6 +1082,8 @@ function openMemorySheet(memory) {
       text,
       mood: draft.mood,
       photo: hasPhoto,
+      photoUrl: hasPhoto ? (draft.photoData ? '' : (memory && memory.photoUrl) || '') : '',
+      reactions: memory && memory.reactions ? memory.reactions : {},
       createdAt: memory ? memory.createdAt : Date.now(),
       updatedAt: Date.now(),
     };
@@ -857,6 +1095,11 @@ function openMemorySheet(memory) {
     closeSheet();
     renderAll();
     toast(editing ? 'Воспоминание обновлено' : 'Сохранено в вашу историю');
+    if (hasPhoto && state.sync.enabled) {
+      uploadPendingPhotos()
+        .then((changed) => { if (changed) save(); })
+        .catch(() => {});
+    }
   });
 
   renderPhotoArea();
@@ -868,8 +1111,9 @@ function openMemoryDetail(memory) {
   wrap.innerHTML = j(
     '<h2>', esc(memory.title), '</h2>',
     '<p class="detail-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</p>',
-    memory.photo ? '<img class="detail-photo" data-photo="' + esc(memory.id) + '" alt="">' : '',
+    photoTag(memory, 'detail-photo'),
     memory.text ? '<p class="detail-text">' + esc(memory.text) + '</p>' : '',
+    '<div class="reactions" data-reaction-box>', reactionButtonsMarkup(memory), '</div>',
     '<div class="sheet-actions">',
     '<button class="btn btn-primary" type="button" data-edit>Редактировать</button>',
     '<button class="btn btn-ghost sheet-danger" type="button" data-delete>Удалить</button>',
@@ -877,6 +1121,23 @@ function openMemoryDetail(memory) {
     '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
   );
   hydratePhotos(wrap);
+  const reactionBox = wrap.querySelector('[data-reaction-box]');
+  if (reactionBox) {
+    reactionBox.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-react]');
+      if (!button) return;
+      const target = state.memories.find((item) => item.id === memory.id);
+      if (!target) return;
+      if (!target.reactions) target.reactions = {};
+      const emoji = button.dataset.react;
+      target.reactions[state.deviceId] = target.reactions[state.deviceId] === emoji ? '' : emoji;
+      target.updatedAt = Date.now();
+      save();
+      reactionBox.innerHTML = reactionButtonsMarkup(target);
+      renderFeed();
+      renderHome();
+    });
+  }
   wrap.querySelector('[data-edit]').addEventListener('click', () => openMemorySheet(memory));
   wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
   wrap.querySelector('[data-delete]').addEventListener('click', () => {
@@ -891,6 +1152,7 @@ function openMemoryDetail(memory) {
           target.updatedAt = Date.now();
         }
         save();
+        await removeRemotePhoto(memory);
         await delPhoto(memory.id);
         closeSheet();
         renderAll();
@@ -899,6 +1161,58 @@ function openMemoryDetail(memory) {
     });
   });
   showSheet(wrap);
+}
+
+function icsEscape(value) {
+  return String(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\n/g, '\\n');
+}
+
+function icsDate(date) {
+  return String(date.getFullYear()) + pad(date.getMonth() + 1) + pad(date.getDate());
+}
+
+function downloadCalendar() {
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Dvoje//RU',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+  ];
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const addEvent = (uidValue, date, summary, yearly) => {
+    const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+    lines.push('BEGIN:VEVENT');
+    lines.push('UID:' + uidValue + '@dvoje');
+    lines.push('DTSTAMP:' + stamp);
+    lines.push('DTSTART;VALUE=DATE:' + icsDate(date));
+    lines.push('DTEND;VALUE=DATE:' + icsDate(end));
+    if (yearly) lines.push('RRULE:FREQ=YEARLY');
+    lines.push('SUMMARY:' + icsEscape(summary));
+    lines.push('END:VEVENT');
+  };
+  const anniversary = anniversaryNext();
+  if (anniversary) {
+    addEvent('anniversary-' + state.start, anniversary.date, 'Годовщина: ' + plural(anniversary.years, ['год', 'года', 'лет']), true);
+  }
+  for (const item of upcomingDates()) {
+    addEvent('date-' + item.id, item.date, item.title, Boolean(item.yearly));
+  }
+  lines.push('END:VCALENDAR');
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'dvoje-dates.ics';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast('Файл с датами готов — откройте его в Календаре');
 }
 
 function openDateSheet(item) {
@@ -1314,7 +1628,7 @@ function mergeStates(local, remote) {
     start: profile.start,
     profileUpdatedAt: profile.profileUpdatedAt,
     counters,
-    memories: mergeEntities(local.memories, remote.memories),
+    memories: mergeMemories(local.memories, remote.memories),
     dates: mergeEntities(local.dates, remote.dates),
     plans: mergeEntities(local.plans, remote.plans),
   };
@@ -1392,6 +1706,7 @@ async function syncNow(reason) {
   setSyncStatus('syncing');
   const wasEmpty = !hasProfile();
   try {
+    await uploadPendingPhotos();
     let done = false;
     for (let attempt = 0; attempt < 3 && !done; attempt += 1) {
       const pulled = await rpcCall('couple_pull', { p_code: state.sync.code });
@@ -1442,7 +1757,7 @@ function startSyncPolling() {
   clearInterval(syncPoll);
   syncPoll = setInterval(() => {
     if (document.visibilityState === 'visible' && state.sync.enabled && !syncInFlight) syncNow('poll');
-  }, 8000);
+  }, 5000);
 }
 
 function lastSyncLabel() {
@@ -1559,6 +1874,7 @@ function openSyncSetup(prefill) {
       lastVersion: 0,
       lastSyncAt: 0,
     };
+    resetRoomFolder();
     save();
     closeSheet();
     setSyncStatus('syncing');
@@ -1665,6 +1981,7 @@ function handleSyncHash() {
         lastVersion: 0,
         lastSyncAt: 0,
       };
+      resetRoomFolder();
       save();
       closeSheet();
       toast('Подключаемся к общей комнате…');
@@ -1888,6 +2205,22 @@ function wire() {
 
   $$('[data-goto]').forEach((button) => {
     button.addEventListener('click', () => switchTab(button.dataset.goto));
+  });
+
+  $('#feed-search').addEventListener('input', (event) => {
+    feedQuery = event.target.value || '';
+    renderFeed();
+  });
+
+  $('#calendar-btn').addEventListener('click', downloadCalendar);
+
+  $('#accent-switch').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-accent-value]');
+    if (!button) return;
+    state.accent = button.dataset.accentValue;
+    save();
+    applyTheme();
+    $$('#accent-switch button').forEach((node) => node.classList.toggle('is-active', node === button));
   });
 
   $('#sync-body').addEventListener('click', (event) => {
