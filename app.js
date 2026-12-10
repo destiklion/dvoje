@@ -55,6 +55,8 @@ const DEFAULT_MOOD = '✨';
 const REACTIONS = ['❤️', '🔥', '😂', '😍'];
 const CHECKIN_MOODS = ['🥰', '😊', '😐', '😴', '🥲'];
 const LOCK_KEY = 'dvoje.lock';
+const LOCK_REMEMBER_KEY = 'dvoje.lock.until';
+const LOCK_REMEMBER_MS = 365 * 24 * 60 * 60 * 1000;
 
 const QUESTIONS = [
   'Каким был самый счастливый день за последний месяц?',
@@ -608,12 +610,19 @@ function showLock() {
   setTimeout(() => input.focus(), 120);
 }
 
+function lockRemembered() {
+  if (!lockConfig) return false;
+  const until = Number(localStorage.getItem(LOCK_REMEMBER_KEY)) || 0;
+  return until > Date.now();
+}
+
 async function tryUnlock() {
   if (!lockConfig) return;
   const code = $('#lock-input').value.trim();
   const hash = await hashCode(code, lockConfig.salt);
   if (hash === lockConfig.hash) {
     unlocked = true;
+    localStorage.setItem(LOCK_REMEMBER_KEY, String(Date.now() + LOCK_REMEMBER_MS));
     $('#lock').hidden = true;
     $('#lock-error').textContent = '';
     boot();
@@ -632,7 +641,7 @@ function openLockSheet() {
   wrap.innerHTML = j(
     '<h2>', enabled ? 'Код-пароль включён' : 'Код на вход', '</h2>',
     '<p class="sheet-sub">',
-    enabled ? 'Код спросят при каждом запуске приложения на этом телефоне.' : 'Поставьте код из 4–8 цифр. Он хранится только на этом телефоне.',
+    enabled ? 'Ввод нужен, только если телефон давно не открывал приложение. Обычно код спрашивают раз в год.' : 'Поставьте код из 4–8 цифр. Он хранится только на этом телефоне.',
     '</p>',
     '<form class="form" novalidate>',
     '<label class="field"><span>', enabled ? 'Текущий код' : 'Новый код', '</span>',
@@ -658,6 +667,7 @@ function openLockSheet() {
         return;
       }
       localStorage.removeItem(LOCK_KEY);
+      localStorage.removeItem(LOCK_REMEMBER_KEY);
       lockConfig = null;
       unlocked = true;
       closeSheet();
@@ -668,6 +678,7 @@ function openLockSheet() {
     const salt = Array.from(crypto.getRandomValues(new Uint8Array(8))).map((b) => b.toString(16).padStart(2, '0')).join('');
     lockConfig = { salt, hash: await hashCode(code, salt) };
     localStorage.setItem(LOCK_KEY, JSON.stringify(lockConfig));
+    localStorage.removeItem(LOCK_REMEMBER_KEY);
     unlocked = true;
     closeSheet();
     renderUs();
@@ -1301,7 +1312,13 @@ function renderUs() {
     button.classList.toggle('is-active', button.dataset.accentValue === state.accent);
   });
   const lockStatus = $('#lock-status');
-  if (lockStatus) lockStatus.textContent = lockConfig ? 'Включён: код спросят при запуске приложения.' : 'Выключен. Можно поставить код на вход.';
+  if (lockStatus) {
+    lockStatus.textContent = lockConfig
+      ? (lockRemembered()
+        ? 'Включён: код не спрашивают на этом телефоне до конца года.'
+        : 'Включён: код спросят при следующем запуске.')
+      : 'Выключен. Можно поставить код на вход.';
+  }
   renderSummary();
   renderSync();
   renderWishes();
@@ -2076,6 +2093,7 @@ function resetAll() {
       } catch (error) {}
       localStorage.removeItem(STORE);
       localStorage.removeItem(LOCK_KEY);
+      localStorage.removeItem(LOCK_REMEMBER_KEY);
       lockConfig = null;
       location.replace(location.pathname);
     },
@@ -2599,11 +2617,14 @@ function showWelcome() {
 function boot() {
   applyTheme();
   if (lockConfig && !unlocked) {
-    if ($('#lock')) {
+    if (lockRemembered()) {
+      unlocked = true;
+    } else if ($('#lock')) {
       showLock();
       return;
+    } else {
+      unlocked = true;
     }
-    unlocked = true;
   }
   if (!hasProfile()) {
     showWelcome();
