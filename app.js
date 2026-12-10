@@ -654,6 +654,12 @@ async function enablePush() {
     toast('Сначала подключи синхронизацию');
     return;
   }
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  if (isIOS && !standalone) {
+    toast('На iPhone добавь приложение на экран «Домой» и открой с иконки');
+    return;
+  }
   if (!pushSupported()) {
     toast('На iPhone добавь приложение на экран «Домой» и открой с иконки');
     return;
@@ -688,6 +694,11 @@ async function disablePush() {
     const subscription = await registration.pushManager.getSubscription();
     if (subscription) await subscription.unsubscribe();
   } catch (error) {}
+  if (state.sync.enabled) {
+    try {
+      await rpcCall('couple_unregister_push', { p_code: state.sync.code, p_device: state.deviceId });
+    } catch (error) {}
+  }
   localStorage.removeItem(PUSH_FLAG);
   renderUs();
   toast('Уведомления выключены');
@@ -2798,7 +2809,9 @@ async function syncNow(reason) {
 
 function realtimeSend(message) {
   if (!realtimeSocket || realtimeSocket.readyState !== 1) return;
-  realtimeSocket.send(JSON.stringify(message));
+  try {
+    realtimeSocket.send(JSON.stringify(message));
+  } catch (error) {}
 }
 
 function realtimeStop() {
@@ -3022,6 +3035,7 @@ function openSyncSetup(prefill) {
     resetRoomFolder();
     realtimeStart();
     save();
+    setTimeout(() => syncPushRegistration(), 900);
     closeSheet();
     setSyncStatus('syncing');
     toast('Подключаемся к облаку…');
@@ -3131,6 +3145,7 @@ function handleSyncHash() {
       resetRoomFolder();
       realtimeStart();
       save();
+      setTimeout(() => syncPushRegistration(), 900);
       closeSheet();
       toast('Подключаемся к общей комнате…');
       syncNow('invite');

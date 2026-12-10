@@ -1871,3 +1871,5 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 }
 
 .miss-btn:active { transform: scale(0.97); }
+
+#role-switch button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
