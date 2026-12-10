@@ -24,7 +24,7 @@ jobs:
       - name: Prepare
         run: |
           mkdir -p dist
-          rsync -a --exclude='.git' --exclude='.github' --exclude='preview-*' --exclude='qr-invite.png' --exclude='.sync-invite.txt' ./ dist/
+          rsync -a --exclude='.git' --exclude='.github' --exclude='supabase' --exclude='preview-*' --exclude='qr-invite.png' --exclude='.sync-invite.txt' ./ dist/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
