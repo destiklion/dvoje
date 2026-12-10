@@ -84,28 +84,74 @@ function blankState() {
     partner: '',
     start: '',
     theme: 'auto',
-    counters: { hug: 0, kiss: 0, love: 0 },
+    deviceId: uid(),
+    profileUpdatedAt: 0,
+    counters: {},
     memories: [],
     dates: [],
     plans: [],
     day: { date: '', compliment: 0 },
+    sync: { url: '', key: '', code: '', enabled: false, lastVersion: 0, lastSyncAt: 0 },
     createdAt: Date.now(),
   };
+}
+
+function normalizeEntities(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item) => item && typeof item === 'object' && item.id)
+    .map((item) => ({
+      ...item,
+      updatedAt: Number(item.updatedAt) || Number(item.createdAt) || 0,
+      deleted: Boolean(item.deleted),
+    }));
 }
 
 function normalize(raw) {
   const base = blankState();
   if (!raw || typeof raw !== 'object') return base;
+  const deviceId = typeof raw.deviceId === 'string' && raw.deviceId ? raw.deviceId : base.deviceId;
+  const rawCounters = raw.counters && typeof raw.counters === 'object' ? raw.counters : {};
+  const legacy = ['hug', 'kiss', 'love'].some((key) => typeof rawCounters[key] === 'number');
+  const counters = {};
+  if (legacy) {
+    counters[deviceId] = {
+      hug: Number(rawCounters.hug) || 0,
+      kiss: Number(rawCounters.kiss) || 0,
+      love: Number(rawCounters.love) || 0,
+    };
+  } else {
+    for (const key of Object.keys(rawCounters)) {
+      const part = rawCounters[key];
+      if (!part || typeof part !== 'object') continue;
+      counters[key] = {
+        hug: Number(part.hug) || 0,
+        kiss: Number(part.kiss) || 0,
+        love: Number(part.love) || 0,
+      };
+    }
+  }
   return {
     ...base,
     ...raw,
+    deviceId,
     theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
-    counters: { ...base.counters, ...(raw.counters || {}) },
-    memories: Array.isArray(raw.memories) ? raw.memories : [],
-    dates: Array.isArray(raw.dates) ? raw.dates : [],
-    plans: Array.isArray(raw.plans) ? raw.plans : [],
+    profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
+    counters,
+    memories: normalizeEntities(raw.memories),
+    dates: normalizeEntities(raw.dates),
+    plans: normalizeEntities(raw.plans),
     day: { ...base.day, ...(raw.day || {}) },
+    sync: { ...base.sync, ...(raw.sync || {}) },
   };
+}
+
+function counterTotal(key) {
+  let total = 0;
+  for (const part of Object.values(state.counters || {})) {
+    total += Number(part && part[key]) || 0;
+  }
+  return total;
 }
 
 let state;
@@ -122,6 +168,11 @@ function save() {
     localStorage.setItem(STORE, JSON.stringify(state));
   } catch (error) {
     toast('Не удалось сохранить данные');
+    return;
+  }
+  if (!applyingRemote) {
+    dirty = true;
+    if (typeof scheduleSync === 'function') scheduleSync();
   }
 }
 
@@ -258,6 +309,7 @@ function nextOccurrence(item) {
 
 function upcomingDates() {
   return state.dates
+    .filter((item) => !item.deleted)
     .map((item) => {
       const occurrence = nextOccurrence(item);
       return occurrence ? { ...item, ...occurrence } : null;
@@ -404,7 +456,7 @@ function renderHome() {
 
   for (const key of Object.keys(COUNTERS)) {
     const node = $('[data-count="' + key + '"]');
-    if (node) node.textContent = numberFmt.format(state.counters[key] || 0);
+    if (node) node.textContent = numberFmt.format(counterTotal(key));
   }
 
   $('#compliment-text').textContent = currentCompliment();
@@ -427,7 +479,7 @@ function renderHome() {
     holder.innerHTML = '';
   }
 
-  const recent = [...state.memories].sort(sortMemories).slice(0, 3);
+  const recent = state.memories.filter((item) => !item.deleted).sort(sortMemories).slice(0, 3);
   const list = $('#home-memories');
   if (recent.length) {
     list.innerHTML = recent.map(miniMemoryMarkup).join('');
@@ -467,7 +519,7 @@ function miniMemoryMarkup(memory) {
 function renderFeed() {
   const list = $('#feed-list');
   const empty = $('#feed-empty');
-  const memories = [...state.memories].sort(sortMemories);
+  const memories = state.memories.filter((item) => !item.deleted).sort(sortMemories);
   $('#feed-sub').textContent = memories.length
     ? plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']) + ' в вашей истории'
     : 'Ваша общая история — пока с чистого листа.';
@@ -532,15 +584,17 @@ function renderDates() {
 function renderUs() {
   const days = daysTogether();
   const weeks = Math.floor(days / 7);
-  const hugs = state.counters.hug || 0;
-  const kisses = state.counters.kiss || 0;
+  const hugs = counterTotal('hug');
+  const kisses = counterTotal('kiss');
+  const loves = counterTotal('love');
+  const memoryCount = state.memories.filter((item) => !item.deleted).length;
   const stats = [
     [days, plural(days, ['день', 'дня', 'дней']) + ' вместе'],
     [weeks, plural(weeks, ['неделя', 'недели', 'недель']) + ' вместе'],
-    [state.memories.length, plural(state.memories.length, ['воспоминание', 'воспоминания', 'воспоминаний'])],
+    [memoryCount, plural(memoryCount, ['воспоминание', 'воспоминания', 'воспоминаний'])],
     [hugs, plural(hugs, ['обнимашка', 'обнимашки', 'обнимашек'])],
     [kisses, plural(kisses, ['поцелуй', 'поцелуя', 'поцелуев'])],
-    [state.counters.love || 0, '«люблю»'],
+    [loves, '«люблю»'],
   ];
   $('#stats').innerHTML = stats
     .map((stat) => '<div class="stat"><b>' + numberFmt.format(stat[0]) + '</b><span>' + stat[1] + '</span></div>')
@@ -550,11 +604,12 @@ function renderUs() {
     ? 'Ваша история началась ' + formatFull(parseISO(state.start))
     : '';
 
-  const done = state.plans.filter((plan) => plan.done).length;
-  $('#plans-progress').textContent = done + ' / ' + state.plans.length;
+  const activePlans = state.plans.filter((plan) => !plan.deleted);
+  const done = activePlans.filter((plan) => plan.done).length;
+  $('#plans-progress').textContent = done + ' / ' + activePlans.length;
   const plans = $('#plans-list');
-  if (state.plans.length) {
-    plans.innerHTML = state.plans
+  if (activePlans.length) {
+    plans.innerHTML = activePlans
       .map((plan) =>
         j(
           '<li class="', plan.done ? 'done' : '', '" data-plan="', esc(plan.id), '">',
@@ -578,6 +633,7 @@ function renderUs() {
   $$('#theme-switch button').forEach((button) => {
     button.classList.toggle('is-active', button.dataset.themeValue === state.theme);
   });
+  renderSync();
 }
 
 function renderAll() {
@@ -824,7 +880,11 @@ function openMemoryDetail(memory) {
       text: 'Оно исчезнет из ленты вместе с фото. Это нельзя отменить.',
       confirmLabel: 'Удалить',
       onConfirm: async () => {
-        state.memories = state.memories.filter((item) => item.id !== memory.id);
+        const target = state.memories.find((item) => item.id === memory.id);
+        if (target) {
+          target.deleted = true;
+          target.updatedAt = Date.now();
+        }
         save();
         await delPhoto(memory.id);
         closeSheet();
@@ -889,7 +949,11 @@ function openDateSheet(item) {
         text: 'Она пропадёт из списка и с главного экрана.',
         confirmLabel: 'Удалить',
         onConfirm: () => {
-          state.dates = state.dates.filter((entry) => entry.id !== item.id);
+          const target = state.dates.find((entry) => entry.id === item.id);
+          if (target) {
+            target.deleted = true;
+            target.updatedAt = Date.now();
+          }
           save();
           closeSheet();
           renderAll();
@@ -918,6 +982,7 @@ function openDateSheet(item) {
       date,
       emoji: draft.emoji,
       yearly: data.get('yearly') === 'on',
+      updatedAt: Date.now(),
     };
     if (editing) state.dates = state.dates.map((entry) => (entry.id === next.id ? next : entry));
     else state.dates.push(next);
@@ -965,10 +1030,12 @@ function openAnniversarySheet() {
 function bumpCounter(key, button) {
   const config = COUNTERS[key];
   if (!config) return;
-  state.counters[key] = (state.counters[key] || 0) + 1;
+  if (!state.counters[state.deviceId]) state.counters[state.deviceId] = { hug: 0, kiss: 0, love: 0 };
+  state.counters[state.deviceId][key] = (state.counters[state.deviceId][key] || 0) + 1;
+  const total = counterTotal(key);
   save();
   const value = $('[data-count="' + key + '"]');
-  if (value) value.textContent = numberFmt.format(state.counters[key]);
+  if (value) value.textContent = numberFmt.format(total);
 
   for (let i = 0; i < 4; i += 1) {
     const particle = document.createElement('span');
@@ -981,8 +1048,8 @@ function bumpCounter(key, button) {
     setTimeout(() => particle.remove(), 1100);
   }
 
-  if (state.counters[key] % 10 === 0) {
-    toast(numberFmt.format(state.counters[key]) + ' ' + config.label + ' — это много тепла');
+  if (total % 10 === 0) {
+    toast(numberFmt.format(total) + ' ' + config.label + ' — это много тепла');
   }
   if (navigator.vibrate) navigator.vibrate(8);
 }
@@ -1020,6 +1087,7 @@ async function importData(file) {
       confirmLabel: 'Заменить',
       onConfirm: async () => {
         state = normalize(payload.state);
+        state.deviceId = uid();
         save();
         if (payload.photos) {
           for (const id of Object.keys(payload.photos)) await putPhoto(id, payload.photos[id]);
@@ -1097,6 +1165,7 @@ function handleProfileHash() {
       state.me = String(payload.me).slice(0, 24);
       state.partner = String(payload.partner).slice(0, 24);
       state.start = payload.start;
+      state.profileUpdatedAt = Date.now();
       save();
       closeSheet();
       boot();
@@ -1133,6 +1202,474 @@ function resetAll() {
     },
   });
 }
+
+/* ---------------- sync (Supabase) ---------------- */
+
+let dirty = false;
+let applyingRemote = false;
+let syncTimer = null;
+let syncInFlight = false;
+let syncQueued = false;
+let syncStatus = 'off';
+let syncError = '';
+let syncPoll = null;
+
+function saveQuiet() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify(state));
+  } catch (error) {}
+}
+
+function makeSyncCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(20);
+  crypto.getRandomValues(bytes);
+  let code = '';
+  for (const byte of bytes) code += alphabet[byte % alphabet.length];
+  return code.match(/.{1,5}/g).join('-');
+}
+
+function stableStringify(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + stableStringify(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function payloadOf(source) {
+  return {
+    v: 1,
+    me: source.me || '',
+    partner: source.partner || '',
+    start: source.start || '',
+    profileUpdatedAt: Number(source.profileUpdatedAt) || 0,
+    counters: source.counters || {},
+    memories: (source.memories || []).map((item) => ({ ...item })),
+    dates: (source.dates || []).map((item) => ({ ...item })),
+    plans: (source.plans || []).map((item) => ({ ...item })),
+  };
+}
+
+function fromPayload(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const counters = {};
+  const rawCounters = payload.counters && typeof payload.counters === 'object' ? payload.counters : {};
+  for (const device of Object.keys(rawCounters)) {
+    const part = rawCounters[device];
+    if (!part || typeof part !== 'object') continue;
+    counters[device] = {
+      hug: Number(part.hug) || 0,
+      kiss: Number(part.kiss) || 0,
+      love: Number(part.love) || 0,
+    };
+  }
+  return {
+    me: String(payload.me || ''),
+    partner: String(payload.partner || ''),
+    start: String(payload.start || ''),
+    profileUpdatedAt: Number(payload.profileUpdatedAt) || 0,
+    counters,
+    memories: normalizeEntities(payload.memories),
+    dates: normalizeEntities(payload.dates),
+    plans: normalizeEntities(payload.plans),
+  };
+}
+
+function mergeEntities(localList, remoteList) {
+  const map = new Map();
+  for (const item of [...(localList || []), ...(remoteList || [])]) {
+    if (!item || !item.id) continue;
+    const current = map.get(item.id);
+    if (!current || (Number(item.updatedAt) || 0) > (Number(current.updatedAt) || 0)) map.set(item.id, item);
+  }
+  return Array.from(map.values());
+}
+
+function mergeStates(local, remote) {
+  if (!remote) return local;
+  const newerProfile = (remote.profileUpdatedAt || 0) > (local.profileUpdatedAt || 0);
+  const profile = newerProfile ? remote : local;
+  const counters = {};
+  for (const source of [local, remote]) {
+    for (const device of Object.keys(source.counters || {})) {
+      const part = source.counters[device] || {};
+      const prev = counters[device] || { hug: 0, kiss: 0, love: 0 };
+      counters[device] = {
+        hug: Math.max(prev.hug, Number(part.hug) || 0),
+        kiss: Math.max(prev.kiss, Number(part.kiss) || 0),
+        love: Math.max(prev.love, Number(part.love) || 0),
+      };
+    }
+  }
+  return {
+    ...local,
+    me: profile.me,
+    partner: profile.partner,
+    start: profile.start,
+    profileUpdatedAt: profile.profileUpdatedAt,
+    counters,
+    memories: mergeEntities(local.memories, remote.memories),
+    dates: mergeEntities(local.dates, remote.dates),
+    plans: mergeEntities(local.plans, remote.plans),
+  };
+}
+
+function applyMerged(merged) {
+  applyingRemote = true;
+  state.me = merged.me;
+  state.partner = merged.partner;
+  state.start = merged.start;
+  state.profileUpdatedAt = merged.profileUpdatedAt;
+  state.counters = merged.counters;
+  state.memories = merged.memories;
+  state.dates = merged.dates;
+  state.plans = merged.plans;
+  saveQuiet();
+  renderAll();
+  applyingRemote = false;
+  dirty = false;
+}
+
+function describeSyncError(error) {
+  const message = String(error && error.message ? error.message : error);
+  if (message.includes('404') || message.includes('PGRST202')) return 'Функции не найдены. Выполните SQL из инструкции.';
+  if (message.includes('401') || message.includes('Invalid API key') || message.includes('JWT')) return 'Проверьте Project URL и anon key.';
+  if (message.includes('Failed to fetch') || message.includes('NetworkError') || message.includes('Load failed')) return 'Нет связи с Supabase. Проверьте интернет.';
+  return message.slice(0, 160) || 'Ошибка синхронизации.';
+}
+
+async function rpcCall(name, body) {
+  const base = String(state.sync.url || '').trim().replace(/\/+$/, '');
+  const key = String(state.sync.key || '').trim();
+  if (!base || !key) throw new Error('Не заполнены Project URL или anon key.');
+  const response = await fetch(base + '/rest/v1/rpc/' + name, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: 'Bearer ' + key,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    let detail = text;
+    try {
+      const parsed = JSON.parse(text);
+      detail = parsed.message || parsed.hint || text;
+    } catch (error) {}
+    throw new Error('HTTP ' + response.status + ': ' + detail);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+function setSyncStatus(status, message) {
+  syncStatus = status;
+  syncError = message || '';
+  renderSync();
+}
+
+async function syncNow(reason) {
+  if (!state.sync || !state.sync.enabled) {
+    setSyncStatus('off');
+    return;
+  }
+  if (syncInFlight) {
+    syncQueued = true;
+    return;
+  }
+  if (!navigator.onLine) {
+    setSyncStatus('error', 'Нет интернета. Синхронизация подождёт.');
+    return;
+  }
+  syncInFlight = true;
+  setSyncStatus('syncing');
+  const wasEmpty = !hasProfile();
+  try {
+    let done = false;
+    for (let attempt = 0; attempt < 3 && !done; attempt += 1) {
+      const pulled = await rpcCall('couple_pull', { p_code: state.sync.code });
+      const remote = pulled && pulled.payload ? fromPayload(pulled.payload) : null;
+      const version = pulled && pulled.version ? Number(pulled.version) : 0;
+      const merged = remote ? mergeStates(state, remote) : state;
+      const mergedPayload = payloadOf(merged);
+      const differs = !remote || stableStringify(mergedPayload) !== stableStringify(payloadOf(remote));
+      if (remote) applyMerged(merged);
+      if (differs) {
+        const pushed = await rpcCall('couple_push', {
+          p_code: state.sync.code,
+          p_payload: mergedPayload,
+          p_version: version,
+        });
+        const newVersion = pushed ? Number(pushed.version) : 0;
+        if (!newVersion) continue;
+        state.sync.lastVersion = newVersion;
+      } else {
+        state.sync.lastVersion = version;
+      }
+      state.sync.lastSyncAt = Date.now();
+      dirty = false;
+      saveQuiet();
+      done = true;
+    }
+    if (!done) throw new Error('Конфликт версий. Попробуйте ещё раз.');
+    if (wasEmpty && hasProfile()) boot();
+    setSyncStatus('ok');
+  } catch (error) {
+    setSyncStatus('error', describeSyncError(error));
+  } finally {
+    syncInFlight = false;
+    if (syncQueued) {
+      syncQueued = false;
+      setTimeout(() => syncNow('queued'), 600);
+    }
+  }
+}
+
+function scheduleSync(delay) {
+  if (!state.sync || !state.sync.enabled) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow('local'), delay || 1400);
+}
+
+function startSyncPolling() {
+  clearInterval(syncPoll);
+  syncPoll = setInterval(() => {
+    if (document.visibilityState === 'visible' && state.sync.enabled && !syncInFlight) syncNow('poll');
+  }, 8000);
+}
+
+function lastSyncLabel() {
+  if (!state.sync.lastSyncAt) return 'Ещё не синхронизировались.';
+  const date = new Date(state.sync.lastSyncAt);
+  const time = date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  return iso(date) === iso() ? 'Обновлено в ' + time : 'Обновлено ' + dateShort.format(date) + ' в ' + time;
+}
+
+function renderSync() {
+  const badge = $('#sync-badge');
+  const body = $('#sync-body');
+  if (!badge || !body || !state.sync) return;
+  const enabled = Boolean(state.sync.enabled);
+  badge.className = 'badge';
+  if (!enabled) {
+    badge.textContent = 'выкл';
+  } else if (syncStatus === 'error') {
+    badge.textContent = 'ошибка';
+    badge.classList.add('err');
+  } else if (syncStatus === 'syncing') {
+    badge.textContent = '…';
+  } else {
+    badge.textContent = 'вкл';
+    badge.classList.add('on');
+  }
+
+  if (!enabled) {
+    body.innerHTML = j(
+      '<p class="micro">Сейчас у каждого телефона своя история. Подключите общее облако — и воспоминания, даты и счётчики станут одинаковыми. Фото остаются на телефоне, где добавлены.</p>',
+      '<div class="sync-actions"><button class="btn btn-soft" type="button" data-sync="setup">Подключить</button></div>'
+    );
+    return;
+  }
+
+  let dot = '';
+  let title = 'Подключено';
+  let subtitle = lastSyncLabel();
+  if (syncStatus === 'syncing') {
+    dot = 'wait';
+    title = 'Синхронизируемся…';
+    subtitle = 'Секунду.';
+  } else if (syncStatus === 'error') {
+    dot = 'err';
+    title = 'Не получилось';
+    subtitle = syncError || 'Проверьте настройки.';
+  }
+
+  body.innerHTML = j(
+    '<div class="sync-status"><span class="sync-dot ', dot, '"></span><span><b>', title, '</b><small>', esc(subtitle), '</small></span></div>',
+    '<div class="sync-actions">',
+    '<button class="btn btn-soft" type="button" data-sync="now">Синхронизировать</button>',
+    '<button class="btn btn-soft" type="button" data-sync="invite">Доступ для второй половинки</button>',
+    '<button class="btn btn-soft" type="button" data-sync="help">Инструкция</button>',
+    '<button class="btn btn-soft" type="button" data-sync="off">Отключить</button>',
+    '</div>',
+    '<p class="micro" style="margin-top:10px">Код пары: <b>', esc(state.sync.code), '</b>. Фото пока не синхронизируются.</p>'
+  );
+}
+
+function openSyncSetup(prefill) {
+  const config = prefill || state.sync || {};
+  const code = config.code || makeSyncCode();
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Синхронизация</h2>',
+    '<p class="sheet-sub">Один раз настраиваем облако — дальше всё само, с двух телефонов.</p>',
+    '<form class="form" novalidate>',
+    '<label class="field"><span>Project URL</span><input name="url" placeholder="https://xxxx.supabase.co" inputmode="url" autocapitalize="off" spellcheck="false" value="', esc(config.url || ''), '"></label>',
+    '<label class="field"><span>anon public key</span><input name="key" placeholder="eyJhbGciOi…" autocapitalize="off" spellcheck="false" value="', esc(config.key || ''), '"></label>',
+    '<label class="field"><span>Код пары</span><input name="code" maxlength="40" autocapitalize="off" spellcheck="false" value="', esc(code), '"></label>',
+    '<p class="micro">Код — это пароль от вашей комнаты. Оставьте этот или придумайте свой: латиница, цифры и дефис.</p>',
+    '<button class="btn btn-primary" type="submit">Подключить</button>',
+    '<button class="btn btn-ghost" type="button" data-help>Как настроить Supabase</button>',
+    '<button class="link" type="button" data-cancel>Отмена</button>',
+    '</form>'
+  );
+  const form = wrap.querySelector('form');
+  wrap.querySelector('[data-help]').addEventListener('click', openSyncHelp);
+  wrap.querySelector('[data-cancel]').addEventListener('click', closeSheet);
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const url = String(data.get('url') || '').trim().replace(/\/+$/, '');
+    const key = String(data.get('key') || '').trim();
+    const codeValue = String(data.get('code') || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    if (!/^https?:\/\//i.test(url)) {
+      toast('Ссылка проекта должна начинаться с https://');
+      return;
+    }
+    if (key.length < 30) {
+      toast('Вставьте anon public key целиком');
+      return;
+    }
+    if (codeValue.length < 6) {
+      toast('Код пары слишком короткий');
+      return;
+    }
+    state.sync = {
+      url,
+      key,
+      code: codeValue,
+      enabled: true,
+      lastVersion: 0,
+      lastSyncAt: 0,
+    };
+    save();
+    closeSheet();
+    setSyncStatus('syncing');
+    toast('Подключаемся к облаку…');
+    syncNow('setup');
+  });
+
+  showSheet(wrap);
+}
+
+function openSyncHelp() {
+  const template = $('#sql-setup');
+  const sql = template ? template.content.textContent.trim() : '';
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Как настроить Supabase</h2>',
+    '<p class="sheet-sub">Это бесплатно и делается один раз. Одному из вас — пять минут.</p>',
+    '<ol class="steps">',
+    '<li><b>Создайте проект.</b> Откройте supabase.com, войдите через GitHub, нажмите New project. Имя любое, пароль базы любой (не потеряйте), регион — ближайший.</li>',
+    '<li><b>Выполните SQL.</b> В проекте откройте SQL Editor → New query, вставьте код ниже и нажмите Run. Должно появиться Success.</li>',
+    '<li><b>Скопируйте ключи.</b> Project Settings → API: нужны Project URL и ключ anon public.</li>',
+    '<li><b>Подключите.</b> Закройте инструкцию, вставьте URL и ключ в поля, нажмите «Подключить».</li>',
+    '</ol>',
+    '<pre class="sql-box">', esc(sql), '</pre>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="button" data-copy>Скопировать SQL</button>',
+    '<button class="btn btn-ghost" type="button" data-close>Закрыть</button>',
+    '</div>',
+    '<p class="micro">Ключ anon публичный — по нему нельзя прочитать ваши данные без кода пары. Сам код никому, кроме второй половинки, не передавайте.</p>'
+  );
+  wrap.querySelector('[data-copy]').addEventListener('click', async () => {
+    const ok = await copyText(sql);
+    toast(ok ? 'SQL скопирован' : 'Не получилось скопировать');
+  });
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  showSheet(wrap);
+}
+
+function syncInviteLink() {
+  const payload = { u: state.sync.url, k: state.sync.key, c: state.sync.code };
+  return location.origin + location.pathname + '#s=' + base64UrlEncode(JSON.stringify(payload));
+}
+
+function openSyncInvite() {
+  const link = syncInviteLink();
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Доступ для второй половинки</h2>',
+    '<p class="sheet-sub">Отправьте ссылку — приложение само предложит подключиться к общей комнате.</p>',
+    '<div class="sync-code">', esc(link), '</div>',
+    '<p class="micro" style="margin-top:10px">В ссылке лежит код пары. Не публикуйте её в открытых местах.</p>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="button" data-copy>Скопировать ссылку</button>',
+    '<button class="btn btn-ghost" type="button" data-close>Закрыть</button>',
+    '</div>'
+  );
+  wrap.querySelector('[data-copy]').addEventListener('click', async () => {
+    const ok = await copyText(link);
+    toast(ok ? 'Ссылка скопирована' : 'Не получилось скопировать');
+  });
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  showSheet(wrap);
+}
+
+function openSyncDisconnect() {
+  confirmSheet({
+    title: 'Отключить синхронизацию?',
+    text: 'Данные останутся на этом телефоне. Общая комната перестанет обновляться, но её содержимое в облаке сохранится.',
+    confirmLabel: 'Отключить',
+    onConfirm: () => {
+      state.sync.enabled = false;
+      state.sync.lastSyncAt = 0;
+      save();
+      closeSheet();
+      renderUs();
+      toast('Синхронизация отключена');
+    },
+  });
+}
+
+function handleSyncHash() {
+  const hash = location.hash;
+  if (!hash.startsWith('#s=')) return;
+  try {
+    const payload = JSON.parse(base64UrlDecode(hash.slice(3)));
+    if (!payload.u || !payload.k || !payload.c) throw new Error('bad sync link');
+    history.replaceState(null, '', location.pathname + location.search);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = j(
+      '<h2>Подключить синхронизацию?</h2>',
+      '<p class="sheet-sub">Вас пригласили в общую комнату. После подключения появятся общие воспоминания, даты и счётчики.</p>',
+      '<div class="sync-code">', esc(payload.u), '</div>',
+      '<div class="sheet-actions">',
+      '<button class="btn btn-primary" type="button" data-apply>Подключить</button>',
+      '<button class="btn btn-ghost" type="button" data-cancel>Не сейчас</button>',
+      '</div>'
+    );
+    wrap.querySelector('[data-apply]').addEventListener('click', () => {
+      state.sync = {
+        url: String(payload.u),
+        key: String(payload.k),
+        code: String(payload.c).toUpperCase(),
+        enabled: true,
+        lastVersion: 0,
+        lastSyncAt: 0,
+      };
+      save();
+      closeSheet();
+      toast('Подключаемся к общей комнате…');
+      syncNow('invite');
+    });
+    wrap.querySelector('[data-cancel]').addEventListener('click', closeSheet);
+    showSheet(wrap);
+  } catch (error) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+}
+
+window.addEventListener('online', () => {
+  if (state.sync.enabled) syncNow('online');
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.sync.enabled) syncNow('focus');
+});
 
 /* ---------------- boot & events ---------------- */
 
@@ -1184,6 +1721,7 @@ function wire() {
     state.me = me.slice(0, 24);
     state.partner = partner.slice(0, 24);
     state.start = start;
+    state.profileUpdatedAt = Date.now();
     save();
     boot();
     toast('Ваша история началась ♥');
@@ -1250,6 +1788,7 @@ function wire() {
       const plan = state.plans.find((item) => item.id === toggle.dataset.planToggle);
       if (plan) {
         plan.done = !plan.done;
+        plan.updatedAt = Date.now();
         save();
         renderUs();
       }
@@ -1257,7 +1796,11 @@ function wire() {
     }
     const remove = event.target.closest('[data-plan-delete]');
     if (remove) {
-      state.plans = state.plans.filter((item) => item.id !== remove.dataset.planDelete);
+      const plan = state.plans.find((item) => item.id === remove.dataset.planDelete);
+      if (plan) {
+        plan.deleted = true;
+        plan.updatedAt = Date.now();
+      }
       save();
       renderUs();
     }
@@ -1270,6 +1813,7 @@ function wire() {
       return;
     }
     state.me = value;
+    state.profileUpdatedAt = Date.now();
     save();
     renderChrome();
     renderHome();
@@ -1282,6 +1826,7 @@ function wire() {
       return;
     }
     state.partner = value;
+    state.profileUpdatedAt = Date.now();
     save();
     renderChrome();
     renderHome();
@@ -1295,6 +1840,7 @@ function wire() {
       return;
     }
     state.start = value;
+    state.profileUpdatedAt = Date.now();
     save();
     renderHome();
     renderDates();
@@ -1327,12 +1873,28 @@ function wire() {
   $$('[data-goto]').forEach((button) => {
     button.addEventListener('click', () => switchTab(button.dataset.goto));
   });
+
+  $('#sync-body').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-sync]');
+    if (!button) return;
+    const action = button.dataset.sync;
+    if (action === 'setup') openSyncSetup();
+    else if (action === 'now') {
+      toast('Синхронизируем…');
+      syncNow('manual');
+    } else if (action === 'invite') openSyncInvite();
+    else if (action === 'help') openSyncHelp();
+    else if (action === 'off') openSyncDisconnect();
+  });
 }
 
 applyTheme();
 wire();
 boot();
 handleProfileHash();
+handleSyncHash();
+startSyncPolling();
+if (state.sync.enabled) setTimeout(() => syncNow('boot'), 600);
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   window.addEventListener('load', () => {
