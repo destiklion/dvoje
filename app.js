@@ -2119,7 +2119,7 @@ function renderChatBadge() {
 function renderPending() {
   const node = $('#chat-pending');
   if (!node) return;
-  if (!state.sync.enabled || (!dirty && syncStatus !== 'error')) {
+  if (!state.sync.enabled || !dirty) {
     node.hidden = true;
     return;
   }
@@ -2655,8 +2655,8 @@ function openChatMessageActions(message) {
   const replyButton = wrap.querySelector('[data-act="reply"]');
   if (replyButton) {
     replyButton.addEventListener('click', () => {
-      setChatReply(message.id);
       closeSheet();
+      setChatReply(message.id);
     });
   }
   const editButton = wrap.querySelector('[data-act="edit"]');
@@ -4284,7 +4284,10 @@ function boot() {
 
 function switchTab(tab) {
   playSound('tick');
-  if (tab !== 'chat') closeChatPanel();
+  if (tab !== 'chat') {
+    closeChatPanel();
+    if (voiceRecorder) cancelVoice();
+  }
   $$('.tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
   $$('.view').forEach((view) => {
     view.hidden = view.dataset.view !== tab;
