@@ -1974,3 +1974,8 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 }
 
 .chat-list { padding-bottom: 64px; }
+
+#view-chat { display: flex; flex-direction: column; min-height: calc(100dvh - 205px); }
+#view-chat[hidden] { display: none; }
+#view-chat .chat-list { flex: 1; }
+#view-chat .chat-form { margin-top: auto; }
