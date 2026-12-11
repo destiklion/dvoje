@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <rect x="4" y="4" width="232" height="232" rx="48" fill="#ffffff"/>
+  <rect x="10" y="10" width="220" height="220" rx="42" fill="#FFF3D6"/>
+  <circle cx="42" cy="44" r="7" fill="#ffffff" opacity="0.55"/>
+  <circle cx="202" cy="58" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="196" cy="190" r="7" fill="#ffffff" opacity="0.45"/>
+  <g><path d="M120 42 l14 36 38 4 -29 26 9 38 -32 -21 -32 21 9 -38 -29 -26 38 -4z" fill="#ffd166"/>
+  <path d="M74 62 l7 14 M178 72 l-8 12 M62 120 l16 4 M184 128 l-16 5" stroke="#ff8fb8" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="86" cy="160" r="6" fill="#a78bfa"/><circle cx="154" cy="160" r="6" fill="#7ad9c8"/><circle cx="120" cy="180" r="5" fill="#ff8fb8"/></g>
+  <text x="120" y="216" text-anchor="middle" font-family="Arial Rounded MT Bold, Arial, sans-serif" font-size="16" font-weight="700" fill="#6b4423">Ура!</text>
+</svg>

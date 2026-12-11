@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <rect x="4" y="4" width="232" height="232" rx="48" fill="#ffffff"/>
+  <rect x="10" y="10" width="220" height="220" rx="42" fill="#FFF3D6"/>
+  <circle cx="42" cy="44" r="7" fill="#ffffff" opacity="0.55"/>
+  <circle cx="202" cy="58" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="196" cy="190" r="7" fill="#ffffff" opacity="0.45"/>
+  <g><rect x="58" y="76" width="124" height="88" rx="12" fill="#fff"/>
+  <path d="M58 84 l62 48 62 -48" fill="none" stroke="#c7b7e8" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M120 92 c-7 -10 -19 -1 -11 9 l11 11 11 -11 c8 -10 -4 -19 -11 -9z" fill="#ff5f9e"/>
+  <path d="M70 120 l-10 14 M170 120 l10 14" stroke="#c7b7e8" stroke-width="5" stroke-linecap="round"/></g>
+  <text x="120" y="216" text-anchor="middle" font-family="Arial Rounded MT Bold, Arial, sans-serif" font-size="16" font-weight="700" fill="#6b4423">Письмо тебе</text>
+</svg>

@@ -2158,3 +2158,21 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 .detail-text + .memory-music { margin-top: 10px; }
 
 .chat-reply-bar[hidden], .chat-recording[hidden], .chat-pending[hidden], .chat-panel[hidden] { display: none; }
+
+.chat-recording button {
+  margin-left: auto; color: var(--muted); font-size: 12px;
+  text-decoration: underline; padding: 2px 4px;
+}
+
+.sticker-image { display: block; width: 170px; height: 170px; border-radius: 18px; }
+.sticker-card { padding: 0; background: transparent; border: none; gap: 3px; }
+.sticker-card .sticker-caption { font-size: 11px; }
+.sticker-thumb { width: 74px; height: 74px; border-radius: 12px; display: block; }
+.sticker-item { padding: 6px 4px 5px; }
+
+.sticker-grid { grid-template-columns: repeat(2, 1fr); }
+.sticker-thumb { width: 100%; height: auto; aspect-ratio: 1; }
+.sticker-item { padding: 8px; }
+.sticker-panel { max-height: 300px; }
+
+.sticker-thumb { width: 120px; height: 120px; aspect-ratio: auto; }

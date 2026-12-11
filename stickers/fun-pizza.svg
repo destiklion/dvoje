@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <rect x="4" y="4" width="232" height="232" rx="48" fill="#ffffff"/>
+  <rect x="10" y="10" width="220" height="220" rx="42" fill="#FFF3D6"/>
+  <circle cx="42" cy="44" r="7" fill="#ffffff" opacity="0.55"/>
+  <circle cx="202" cy="58" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="196" cy="190" r="7" fill="#ffffff" opacity="0.45"/>
+  <g><path d="M120 40 L186 172 L54 172 Z" fill="#ffd166"/>
+  <path d="M54 172 q66 -24 132 0 l-8 18 q-58 -20 -116 0z" fill="#e8a24a"/>
+  <circle cx="120" cy="104" r="11" fill="#e25557"/><circle cx="98" cy="140" r="9" fill="#e25557"/><circle cx="144" cy="142" r="9" fill="#e25557"/>
+  <circle cx="112" cy="124" r="3.5" fill="#5b3a2a"/><circle cx="128" cy="156" r="3.5" fill="#5b3a2a"/>
+  <path d="M108 124 q6 5 12 0" stroke="#5b3a2a" stroke-width="3" fill="none" stroke-linecap="round"/></g>
+  <text x="120" y="216" text-anchor="middle" font-family="Arial Rounded MT Bold, Arial, sans-serif" font-size="16" font-weight="700" fill="#6b4423">Хочу пиццу</text>
+</svg>

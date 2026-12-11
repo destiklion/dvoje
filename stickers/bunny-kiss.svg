@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <rect x="4" y="4" width="232" height="232" rx="48" fill="#ffffff"/>
+  <rect x="10" y="10" width="220" height="220" rx="42" fill="#FFE3F1"/>
+  <circle cx="42" cy="44" r="7" fill="#ffffff" opacity="0.55"/>
+  <circle cx="202" cy="58" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="196" cy="190" r="7" fill="#ffffff" opacity="0.45"/>
+  <g>
+  <ellipse cx="96" cy="70" rx="15" ry="36" fill="#fff" transform="rotate(-10 96 70)"/>
+  <ellipse cx="144" cy="70" rx="15" ry="36" fill="#fff" transform="rotate(10 144 70)"/>
+  <ellipse cx="96" cy="73" rx="7" ry="24" fill="#ffc6dd" transform="rotate(-10 96 73)"/>
+  <ellipse cx="144" cy="73" rx="7" ry="24" fill="#ffc6dd" transform="rotate(10 144 73)"/>
+  <ellipse cx="120" cy="120" rx="54" ry="50" fill="#fff"/>
+  <path d="M97 114 q6 6 12 0" stroke="#3f2433" stroke-width="3.5" fill="none" stroke-linecap="round"/><path d="M131 114 q6 6 12 0" stroke="#3f2433" stroke-width="3.5" fill="none" stroke-linecap="round"/><circle cx="84" cy="128" r="9" fill="#ffc1d9" opacity="0.9"/><circle cx="156" cy="128" r="9" fill="#ffc1d9" opacity="0.9"/><path d="M120 126 q5 5 0 8 q-5 -3 0 -8" fill="#ff8fb8"/><path d="M160 104 c-5 -8 -15 -1 -9 7 l9 9 9 -9 c6 -8 -4 -15 -9 -7z" fill="#ff5f9e"/><path d="M168 90 l4 -10 M176 94 l8 -7" stroke="#ff8fb8" stroke-width="3" stroke-linecap="round"/></g>
+  <text x="120" y="216" text-anchor="middle" font-family="Arial Rounded MT Bold, Arial, sans-serif" font-size="16" font-weight="700" fill="#5b2442">Целую</text>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <rect x="4" y="4" width="232" height="232" rx="48" fill="#ffffff"/>
+  <rect x="10" y="10" width="220" height="220" rx="42" fill="#ECE5FF"/>
+  <circle cx="42" cy="44" r="7" fill="#ffffff" opacity="0.55"/>
+  <circle cx="202" cy="58" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="196" cy="190" r="7" fill="#ffffff" opacity="0.45"/>
+  <g>
+  <path d="M66 80 L82 38 L104 66 Z" fill="#fff"/>
+  <path d="M174 80 L158 38 L136 66 Z" fill="#fff"/>
+  <path d="M72 76 L82 48 L97 67 Z" fill="#ffc6dd"/>
+  <path d="M168 76 L158 48 L143 67 Z" fill="#ffc6dd"/>
+  <ellipse cx="120" cy="118" rx="57" ry="51" fill="#fff"/>
+  <path d="M100 126 l-24 -8 M100 134 l-24 2 M140 126 l24 -8 M140 134 l24 2" stroke="#b9a8d6" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="101" cy="112" r="6" fill="#3a2b4a"/><circle cx="139" cy="112" r="6" fill="#3a2b4a"/>
+  <path d="M120 124 l-5 5 h10 z" fill="#ff8fb8"/>
+  <path d="M108 134 q12 -4 24 0" stroke="#3a2b4a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M88 98 l20 6 M152 98 l-20 6" stroke="#3a2b4a" stroke-width="4" stroke-linecap="round"/></g>
+  <text x="120" y="216" text-anchor="middle" font-family="Arial Rounded MT Bold, Arial, sans-serif" font-size="16" font-weight="700" fill="#4b2a63">Ну всё</text>
+</svg>

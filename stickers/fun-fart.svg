@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <rect x="4" y="4" width="232" height="232" rx="48" fill="#ffffff"/>
+  <rect x="10" y="10" width="220" height="220" rx="42" fill="#FFF3D6"/>
+  <circle cx="42" cy="44" r="7" fill="#ffffff" opacity="0.55"/>
+  <circle cx="202" cy="58" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="196" cy="190" r="7" fill="#ffffff" opacity="0.45"/>
+  <g><g fill="#d8f4ea"><circle cx="96" cy="112" r="30"/><circle cx="132" cy="100" r="36"/><circle cx="164" cy="120" r="26"/><rect x="88" y="112" width="82" height="34" rx="17" fill="#d8f4ea"/></g>
+  <path d="M74 154 q-10 10 0 20 M64 128 q-14 8 -6 20" stroke="#7ad9c8" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <circle cx="108" cy="120" r="4" fill="#3a6b5d"/><circle cx="146" cy="116" r="4" fill="#3a6b5d"/>
+  <path d="M118 132 q12 8 22 0" stroke="#3a6b5d" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <text x="186" y="86" font-family="Arial" font-size="13" font-weight="700" fill="#3a6b5d">пфф</text></g>
+  <text x="120" y="216" text-anchor="middle" font-family="Arial Rounded MT Bold, Arial, sans-serif" font-size="16" font-weight="700" fill="#6b4423">Пук!</text>
+</svg>

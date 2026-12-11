@@ -1,4 +1,4 @@
-const CACHE = 'dvoje-v31';
+const CACHE = 'dvoje-v33';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,19 @@ const ASSETS = [
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './stickers/bunny-hug.svg',
+  './stickers/bunny-miss.svg',
+  './stickers/bunny-kiss.svg',
+  './stickers/bunny-sleep.svg',
+  './stickers/cat-love.svg',
+  './stickers/cat-laugh.svg',
+  './stickers/cat-grumpy.svg',
+  './stickers/cat-sleep.svg',
+  './stickers/fun-fart.svg',
+  './stickers/fun-pizza.svg',
+  './stickers/fun-party.svg',
+  './stickers/fun-letter.svg',
 ];
 
 self.addEventListener('install', (event) => {

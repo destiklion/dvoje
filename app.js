@@ -214,45 +214,47 @@ const DATE_IDEAS = [
 
 const STICKER_PACKS = [
   {
-    id: 'bunny',
-    name: 'Зайки',
-    emoji: '🐰',
+    id: 'bunny', name: 'Зайки', emoji: '🐰',
     stickers: [
-      { id: 'bunny-hug', emoji: '🐰', caption: 'Обнимаю' },
-      { id: 'bunny-miss', emoji: '🐇', caption: 'Скучаю' },
-      { id: 'bunny-carrot', emoji: '🥕', caption: 'Ты моя морковка' },
-      { id: 'bunny-sleep', emoji: '😴', caption: 'Спокойной ночи' },
-      { id: 'bunny-flowers', emoji: '💐', caption: 'Для тебя' },
-      { id: 'bunny-kiss', emoji: '😘', caption: 'Целую' },
+      { id: 'bunny-hug', src: 'stickers/bunny-hug.svg', caption: 'Обнимаю' },
+      { id: 'bunny-miss', src: 'stickers/bunny-miss.svg', caption: 'Скучаю' },
+      { id: 'bunny-kiss', src: 'stickers/bunny-kiss.svg', caption: 'Целую' },
+      { id: 'bunny-sleep', src: 'stickers/bunny-sleep.svg', caption: 'Спокойной ночи' },
     ],
   },
   {
-    id: 'love',
-    name: 'Любовь',
-    emoji: '❤️',
+    id: 'cat', name: 'Котики', emoji: '🐱',
     stickers: [
-      { id: 'love-heart', emoji: '❤️', caption: 'Люблю' },
-      { id: 'love-love', emoji: '🥰', caption: 'Ты лучший' },
-      { id: 'love-ring', emoji: '💍', caption: 'Навсегда' },
-      { id: 'love-letter', emoji: '💌', caption: 'Письмо тебе' },
-      { id: 'love-rose', emoji: '🌹', caption: 'Роза для тебя' },
-      { id: 'love-fire', emoji: '🔥', caption: 'Горячо' },
+      { id: 'cat-love', src: 'stickers/cat-love.svg', caption: 'Люблю' },
+      { id: 'cat-laugh', src: 'stickers/cat-laugh.svg', caption: 'Ахаха' },
+      { id: 'cat-grumpy', src: 'stickers/cat-grumpy.svg', caption: 'Ну всё' },
+      { id: 'cat-sleep', src: 'stickers/cat-sleep.svg', caption: 'Сплю' },
     ],
   },
   {
-    id: 'fun',
-    name: 'Шутки',
-    emoji: '💨',
+    id: 'fun', name: 'Настроение', emoji: '✨',
     stickers: [
-      { id: 'fun-fart', emoji: '💨', caption: 'Пук' },
-      { id: 'fun-poop', emoji: '💩', caption: 'Кака' },
-      { id: 'fun-laugh', emoji: '😂', caption: 'Ахаха' },
-      { id: 'fun-crazy', emoji: '🤪', caption: 'Ты чего' },
-      { id: 'fun-pizza', emoji: '🍕', caption: 'Хочу пиццу' },
-      { id: 'fun-party', emoji: '🎉', caption: 'Ура!' },
+      { id: 'fun-fart', src: 'stickers/fun-fart.svg', caption: 'Пук!' },
+      { id: 'fun-pizza', src: 'stickers/fun-pizza.svg', caption: 'Хочу пиццу' },
+      { id: 'fun-party', src: 'stickers/fun-party.svg', caption: 'Ура!' },
+      { id: 'fun-letter', src: 'stickers/fun-letter.svg', caption: 'Письмо тебе' },
     ],
   },
 ];
+
+const STICKER_ALIASES = {
+  'bunny-carrot': 'bunny-hug',
+  'bunny-flowers': 'bunny-kiss',
+  'love-heart': 'cat-love',
+  'love-love': 'cat-love',
+  'love-ring': 'fun-letter',
+  'love-letter': 'fun-letter',
+  'love-rose': 'fun-letter',
+  'love-fire': 'fun-party',
+  'fun-poop': 'fun-fart',
+  'fun-laugh': 'cat-laugh',
+  'fun-crazy': 'cat-grumpy',
+};
 
 const CHAT_THEMES = [
   { id: 'default', name: 'Стандарт', desc: 'Тёплый светлый', className: 'theme-default' },
@@ -266,7 +268,10 @@ function allStickers() {
 }
 
 function stickerById(id) {
-  return allStickers().find((sticker) => sticker.id === id) || null;
+  const direct = allStickers().find((sticker) => sticker.id === id);
+  if (direct) return direct;
+  const alias = STICKER_ALIASES[id];
+  return alias ? allStickers().find((sticker) => sticker.id === alias) || null : null;
 }
 
 const SYNC_DEFAULTS = {
@@ -717,7 +722,7 @@ async function hydrateAudio(root = document) {
   for (const audio of audios) {
     const url = await getPhoto(audio.dataset.audio);
     if (url) {
-      audio.src = url;
+      audio.src = url.startsWith('data:') ? URL.createObjectURL(dataUrlToBlob(url)) : url;
       audio.dataset.loaded = '1';
     }
   }
@@ -2011,7 +2016,7 @@ let voiceChunks = [];
 let voiceStartedAt = 0;
 let voiceTimer = null;
 let voiceCancel = false;
-let voiceHolding = false;
+let voiceStarting = false;
 let activeStickerPack = 'bunny';
 
 function notifyChat(preview) {
@@ -2083,7 +2088,7 @@ function renderStickerPanel() {
     '<div class="sticker-tabs">' +
     STICKER_PACKS.map((item) => '<button type="button" class="' + (item.id === activeStickerPack ? 'is-active' : '') + '" data-sticker-pack="' + item.id + '">' + item.emoji + ' ' + item.name + '</button>').join('') +
     '</div><div class="sticker-grid">' +
-    pack.stickers.map((sticker) => '<button type="button" class="sticker-item" data-sticker="' + sticker.id + '"><span class="sticker-emoji">' + sticker.emoji + '</span><small>' + esc(sticker.caption) + '</small></button>').join('') +
+    pack.stickers.map((sticker) => '<button type="button" class="sticker-item" data-sticker="' + sticker.id + '"><img class="sticker-thumb" src="' + sticker.src + '" alt="' + esc(sticker.caption) + '"></button>').join('') +
     '</div>';
   panel.querySelectorAll('[data-sticker-pack]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -2233,7 +2238,7 @@ function renderChat(forceScroll) {
       return prefix + j(
         '<div class="chat-bubble is-sticker ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
-        '<div class="sticker-card"><span class="sticker-emoji">', sticker.emoji, '</span><span class="sticker-caption">', esc(sticker.caption), '</span></div>',
+        '<div class="sticker-card"><img class="sticker-image" src="', sticker.src, '" alt="', esc(sticker.caption), '"></div>',
         '<span class="chat-time">', time, edited, '</span>',
         reactions,
         more,
@@ -2449,24 +2454,28 @@ async function sendVoiceBlob(blob, duration, mime) {
 
 function setVoiceUI(show) {
   const node = $('#chat-recording');
+  const button = $('#chat-voice-btn');
+  if (button) button.textContent = show ? '⏹' : '🎤';
   if (!node) return;
   node.hidden = !show;
   if (show) $('#chat-rec-time').textContent = '0:00';
 }
 
 async function startVoice() {
-  if (voiceRecorder) return;
+  if (voiceRecorder || voiceStarting) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
     toast('Голосовые не поддерживаются на этом устройстве');
     return;
   }
+  voiceStarting = true;
   try {
     voiceCancel = false;
     voiceChunks = [];
     voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (!voiceHolding) {
+    if (voiceCancel) {
       voiceStream.getTracks().forEach((track) => track.stop());
       voiceStream = null;
+      voiceStarting = false;
       return;
     }
     const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
@@ -2478,6 +2487,7 @@ async function startVoice() {
     voiceRecorder.onstop = finishVoice;
     voiceRecorder.start();
     voiceStartedAt = Date.now();
+    voiceStarting = false;
     setVoiceUI(true);
     playSound('tick');
     clearInterval(voiceTimer);
@@ -2491,9 +2501,10 @@ async function startVoice() {
     if (voiceStream) voiceStream.getTracks().forEach((track) => track.stop());
     voiceStream = null;
     voiceRecorder = null;
-    voiceHolding = false;
+    voiceStarting = false;
     setVoiceUI(false);
-    toast('Нет доступа к микрофону');
+    const denied = error && (error.name === 'NotAllowedError' || error.name === 'SecurityError');
+    toast(denied ? 'Разреши доступ к микрофону в настройках' : 'Микрофон недоступен');
   }
 }
 
@@ -4286,7 +4297,7 @@ function switchTab(tab) {
   playSound('tick');
   if (tab !== 'chat') {
     closeChatPanel();
-    if (voiceRecorder) cancelVoice();
+    if (voiceRecorder || voiceStarting) cancelVoice();
   }
   $$('.tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
   $$('.view').forEach((view) => {
@@ -4567,24 +4578,12 @@ function wire() {
   const voiceBtn = $('#chat-voice-btn');
   if (voiceBtn) {
     voiceBtn.addEventListener('contextmenu', (event) => event.preventDefault());
-    voiceBtn.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      if (voiceRecorder) return;
-      voiceHolding = true;
-      try {
-        voiceBtn.setPointerCapture(event.pointerId);
-      } catch (error) {}
-      startVoice();
-    });
-    voiceBtn.addEventListener('pointerup', () => {
-      voiceHolding = false;
-      stopVoice();
-    });
-    voiceBtn.addEventListener('pointercancel', () => {
-      voiceHolding = false;
-      cancelVoice();
+    voiceBtn.addEventListener('click', () => {
+      if (voiceRecorder) stopVoice();
+      else startVoice();
     });
   }
+  on('#chat-rec-cancel', 'click', cancelVoice);
 
   on('#idea-next', 'click', nextDateIdea);
   on('#massage-open', 'click', openMassageSheet);
