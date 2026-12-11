@@ -80,13 +80,15 @@ Deno.serve(async (req) => {
     if (!code) return Response.json({ error: 'code required' }, { status: 400, headers: cors });
     const from = body.from ? String(body.from) : null;
     const who = body.name ? String(body.name) : 'Вторая половинка';
-    const kind = body.kind === 'fart' ? 'fart' : body.kind === 'chat' ? 'chat' : 'miss';
-    const title = kind === 'fart' ? 'Пук 💨' : kind === 'chat' ? '💬 ' + who : 'Скучаю 💖';
+    const kind = body.kind === 'fart' ? 'fart' : body.kind === 'chat' ? 'chat' : body.kind === 'reaction' ? 'reaction' : 'miss';
+    const title = kind === 'fart' ? 'Пук 💨' : kind === 'chat' ? '💬 ' + who : kind === 'reaction' ? '❤️ Реакция' : 'Скучаю 💖';
     const text = kind === 'fart'
       ? who + ': пук 💨'
       : kind === 'chat'
         ? String(body.text || 'Новое сообщение').slice(0, 120)
-        : who + ' скучает по тебе';
+        : kind === 'reaction'
+          ? who + ': ' + String(body.text || '❤️') + ' на сообщение'
+          : who + ' скучает по тебе';
     const result = await sendToRoom(code, from, title, text, kind);
     return Response.json({ ok: true, ...result }, { headers: cors });
   } catch (error) {

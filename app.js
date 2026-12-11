@@ -319,6 +319,7 @@ function blankState() {
     kawaii: false,
     role: 'me',
     chatTheme: 'default',
+    chatSeenAt: 0,
     deviceId: uid(),
     profileUpdatedAt: 0,
     counters: {},
@@ -410,6 +411,7 @@ function normalize(raw) {
     kawaii: Boolean(raw.kawaii),
     role: raw.role === 'partner' ? 'partner' : 'me',
     chatTheme: ['default', 'night', 'sakura', 'mint'].includes(raw.chatTheme) ? raw.chatTheme : 'default',
+    chatSeenAt: Number(raw.chatSeenAt) || 0,
     poops,
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
     counters,
@@ -452,6 +454,7 @@ function save() {
   if (!applyingRemote) {
     dirty = true;
     if (typeof scheduleSync === 'function') scheduleSync();
+    if (typeof renderPending === 'function') renderPending();
   }
 }
 
@@ -676,7 +679,18 @@ async function uploadPendingPhotos() {
     } catch (error) {}
   }
   for (const message of state.messages || []) {
-    if (!message || message.deleted || message.type !== 'photo' || !message.photo || message.photoUrl) continue;
+    if (!message || message.deleted) continue;
+    if (message.type === 'voice' && message.audio && !message.audioUrl) {
+      try {
+        const data = await getPhoto(message.id);
+        if (data) {
+          await uploadChatVoice(message, data);
+          changed = true;
+        }
+      } catch (error) {}
+      continue;
+    }
+    if (message.type !== 'photo' || !message.photo || message.photoUrl) continue;
     try {
       const url = await uploadPhoto(message);
       if (url) {
@@ -696,6 +710,17 @@ function photoTag(memory, className) {
   if (memory.photoUrl) return '<img class="' + className + '" src="' + esc(memory.photoUrl) + '" alt="">';
   if (memory.photo) return '<img class="' + className + '" data-photo="' + esc(memory.id) + '" alt="">';
   return '';
+}
+
+async function hydrateAudio(root = document) {
+  const audios = $$('audio[data-audio]', root).filter((node) => !node.dataset.loaded);
+  for (const audio of audios) {
+    const url = await getPhoto(audio.dataset.audio);
+    if (url) {
+      audio.src = url;
+      audio.dataset.loaded = '1';
+    }
+  }
 }
 
 function reactionSummary(memory) {
@@ -1979,6 +2004,14 @@ function openJarSheet() {
 }
 
 let chatPanelMode = '';
+let chatReplyTo = '';
+let voiceRecorder = null;
+let voiceStream = null;
+let voiceChunks = [];
+let voiceStartedAt = 0;
+let voiceTimer = null;
+let voiceCancel = false;
+let voiceHolding = false;
 let activeStickerPack = 'bunny';
 
 function notifyChat(preview) {
@@ -2063,16 +2096,118 @@ function renderStickerPanel() {
   });
 }
 
+function renderChatBadge() {
+  const badge = $('#chat-badge');
+  if (!badge) return;
+  const active = !$('#view-chat').hidden;
+  if (active) {
+    if (Date.now() - (Number(state.chatSeenAt) || 0) > 1000) {
+      state.chatSeenAt = Date.now();
+      saveQuiet();
+    }
+    badge.hidden = true;
+    return;
+  }
+  const seen = Number(state.chatSeenAt) || 0;
+  const unseen = (state.messages || []).filter((message) =>
+    message && !message.deleted && message.device !== state.deviceId && (Number(message.createdAt) || 0) > seen
+  ).length;
+  badge.hidden = !unseen;
+  badge.textContent = unseen > 9 ? '9+' : String(unseen);
+}
+
+function renderPending() {
+  const node = $('#chat-pending');
+  if (!node) return;
+  if (!state.sync.enabled || (!dirty && syncStatus !== 'error')) {
+    node.hidden = true;
+    return;
+  }
+  node.hidden = false;
+  node.classList.toggle('is-error', syncStatus === 'error');
+  node.textContent = syncStatus === 'syncing' ? '● отправляется…' : '● не отправлено';
+}
+
+function chatAuthor(message) {
+  return message && message.device === state.deviceId ? 'Ты' : (otherName() || 'Партнёр');
+}
+
+function chatPreview(message) {
+  if (!message) return 'Сообщение';
+  if (message.deleted) return 'Сообщение удалено';
+  if (message.type === 'photo') return 'Фото';
+  if (message.type === 'voice') return 'Голосовое сообщение';
+  if (message.type === 'sticker') {
+    const sticker = stickerById(message.sticker);
+    return sticker ? 'Стикер: ' + sticker.caption : 'Стикер';
+  }
+  return String(message.text || '').slice(0, 80);
+}
+
+function chatReplyMarkup(message) {
+  if (!message.replyTo) return '';
+  const target = (state.messages || []).find((item) => item.id === message.replyTo);
+  return j(
+    '<div class="chat-quote"><b>', esc(target ? chatAuthor(target) : 'Сообщение'), '</b>',
+    '<span>', esc(target ? chatPreview(target) : 'Сообщение удалено'), '</span></div>'
+  );
+}
+
+function chatReactionsMarkup(message) {
+  const counts = {};
+  for (const emoji of Object.values(message.reactions || {})) {
+    if (!emoji) continue;
+    counts[emoji] = (counts[emoji] || 0) + 1;
+  }
+  const parts = Object.entries(counts);
+  if (!parts.length) return '';
+  return '<div class="chat-reactions">' +
+    parts.map(([emoji, count]) => '<span class="chat-reaction">' + emoji + (count > 1 ? ' ' + count : '') + '</span>').join('') +
+    '</div>';
+}
+
+function chatMoreMarkup(message) {
+  return '<button class="chat-more" type="button" data-chat-actions="' + esc(message.id) + '" aria-label="Действия с сообщением">⋯</button>';
+}
+
+function renderReplyBar() {
+  const bar = $('#chat-reply-bar');
+  if (!bar) return;
+  const target = chatReplyTo ? (state.messages || []).find((message) => message.id === chatReplyTo) : null;
+  if (!target) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  $('#chat-reply-name').textContent = chatAuthor(target);
+  $('#chat-reply-text').textContent = chatPreview(target);
+}
+
+function setChatReply(messageId) {
+  chatReplyTo = messageId || '';
+  renderReplyBar();
+  const input = $('#chat-input');
+  if (input) input.focus();
+}
+
+function clearChatReply() {
+  chatReplyTo = '';
+  renderReplyBar();
+}
+
 function renderChat(forceScroll) {
   const list = $('#chat-list');
   if (!list) return;
   applyChatTheme();
   const messages = (state.messages || [])
-    .filter((message) => message && !message.deleted && (message.text || message.type === 'photo' || message.type === 'sticker'))
+    .filter((message) => message && !message.deleted && (message.text || ['photo', 'sticker', 'voice'].includes(message.type)))
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
   if (!messages.length) {
     list.dataset.lastId = '';
     list.innerHTML = '<p class="chat-empty">Пока пусто. Напиши первое сообщение 💌</p>';
+    renderChatBadge();
+    renderPending();
+    renderReplyBar();
     return;
   }
   const lastId = messages[messages.length - 1].id;
@@ -2084,6 +2219,9 @@ function renderChat(forceScroll) {
     const day = iso(created);
     const mine = message.device === state.deviceId;
     const time = created.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const edited = message.editedAt ? ' · изм.' : '';
+    const reactions = chatReactionsMarkup(message);
+    const more = chatMoreMarkup(message);
     let prefix = '';
     if (day !== lastDay) {
       lastDay = day;
@@ -2094,8 +2232,11 @@ function renderChat(forceScroll) {
       if (!sticker) return prefix;
       return prefix + j(
         '<div class="chat-bubble is-sticker ', mine ? 'is-mine' : '', '">',
+        chatReplyMarkup(message),
         '<div class="sticker-card"><span class="sticker-emoji">', sticker.emoji, '</span><span class="sticker-caption">', esc(sticker.caption), '</span></div>',
-        '<span class="chat-time">', time, '</span>',
+        '<span class="chat-time">', time, edited, '</span>',
+        reactions,
+        more,
         '</div>'
       );
     }
@@ -2105,19 +2246,43 @@ function renderChat(forceScroll) {
         : '<img class="chat-photo" data-photo="' + esc(message.id) + '" alt="Фото">';
       return prefix + j(
         '<div class="chat-bubble has-photo ', mine ? 'is-mine' : '', '">',
+        chatReplyMarkup(message),
         photo,
-        '<span class="chat-time">', time, '</span>',
+        '<span class="chat-time">', time, edited, '</span>',
+        reactions,
+        more,
+        '</div>'
+      );
+    }
+    if (message.type === 'voice') {
+      const audio = message.audioUrl
+        ? '<audio class="chat-audio" controls preload="metadata" src="' + esc(message.audioUrl) + '"></audio>'
+        : '<audio class="chat-audio" controls preload="metadata" data-audio="' + esc(message.id) + '"></audio>';
+      return prefix + j(
+        '<div class="chat-bubble has-audio ', mine ? 'is-mine' : '', '">',
+        chatReplyMarkup(message),
+        audio,
+        '<span class="chat-time">', time, edited, '</span>',
+        reactions,
+        more,
         '</div>'
       );
     }
     return prefix + j(
       '<div class="chat-bubble ', mine ? 'is-mine' : '', '">',
+      chatReplyMarkup(message),
       esc(message.text),
-      '<span class="chat-time">', time, '</span>',
+      '<span class="chat-time">', time, edited, '</span>',
+      reactions,
+      more,
       '</div>'
     );
   }).join('');
   hydratePhotos(list);
+  hydrateAudio(list);
+  renderChatBadge();
+  renderPending();
+  renderReplyBar();
   if (!$('#view-chat').hidden && (forceScroll || changed)) {
     requestAnimationFrame(() => {
       const last = list.lastElementChild;
@@ -2137,6 +2302,7 @@ function sendChat(event) {
     id: uid(),
     type: 'text',
     text: text.slice(0, 500),
+    replyTo: chatReplyTo || '',
     device: state.deviceId,
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -2146,6 +2312,7 @@ function sendChat(event) {
   renderChat(true);
   scheduleSync(200);
   notifyChat(text);
+  clearChatReply();
 }
 
 function sendSticker(stickerId) {
@@ -2157,6 +2324,7 @@ function sendSticker(stickerId) {
     type: 'sticker',
     sticker: sticker.id,
     text: '',
+    replyTo: chatReplyTo || '',
     device: state.deviceId,
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -2166,6 +2334,7 @@ function sendSticker(stickerId) {
   scheduleSync(200);
   notifyChat('Стикер: ' + sticker.caption);
   closeChatPanel();
+  clearChatReply();
   playSound('sparkle');
 }
 
@@ -2186,6 +2355,7 @@ async function sendChatPhoto(file) {
       photo: true,
       photoUrl: '',
       text: '',
+      replyTo: chatReplyTo || '',
       device: state.deviceId,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -2195,6 +2365,7 @@ async function sendChatPhoto(file) {
     renderChat(true);
     scheduleSync(200);
     notifyChat('Фото');
+    clearChatReply();
     if (state.sync.enabled) {
       try {
         const url = await uploadPhoto(message);
@@ -2211,6 +2382,296 @@ async function sendChatPhoto(file) {
     }
   } catch (error) {
     toast('Не получилось отправить фото');
+  }
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function uploadChatVoice(message, dataUrl) {
+  if (!state.sync.enabled) return '';
+  const folder = await roomFolder();
+  const mime = message.audioMime || 'audio/webm';
+  const ext = mime.includes('mp4') ? 'm4a' : 'webm';
+  const path = folder + '/' + message.id + '.' + ext;
+  const response = await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
+    method: 'POST',
+    headers: { ...syncHeaders(), 'Content-Type': mime, 'x-upsert': 'true' },
+    body: dataUrlToBlob(dataUrl),
+  });
+  if (!response.ok) throw new Error('voice upload ' + response.status);
+  const url = syncBase() + '/storage/v1/object/public/memories/' + path;
+  message.audioUrl = url;
+  message.updatedAt = Date.now();
+  await delPhoto(message.id);
+  saveQuiet();
+  renderChat(true);
+  scheduleSync(200);
+  return url;
+}
+
+async function sendVoiceBlob(blob, duration, mime) {
+  const id = uid();
+  const dataUrl = await blobToDataUrl(blob);
+  await putPhoto(id, dataUrl);
+  if (!Array.isArray(state.messages)) state.messages = [];
+  const message = {
+    id,
+    type: 'voice',
+    audio: true,
+    audioUrl: '',
+    audioMime: mime || 'audio/webm',
+    text: '',
+    duration: Math.max(1, Math.round(duration)),
+    replyTo: chatReplyTo || '',
+    device: state.deviceId,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  state.messages.push(message);
+  save();
+  renderChat(true);
+  scheduleSync(200);
+  notifyChat('Голосовое сообщение');
+  clearChatReply();
+  if (state.sync.enabled) {
+    try {
+      await uploadChatVoice(message, dataUrl);
+    } catch (error) {}
+  }
+}
+
+function setVoiceUI(show) {
+  const node = $('#chat-recording');
+  if (!node) return;
+  node.hidden = !show;
+  if (show) $('#chat-rec-time').textContent = '0:00';
+}
+
+async function startVoice() {
+  if (voiceRecorder) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+    toast('Голосовые не поддерживаются на этом устройстве');
+    return;
+  }
+  try {
+    voiceCancel = false;
+    voiceChunks = [];
+    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!voiceHolding) {
+      voiceStream.getTracks().forEach((track) => track.stop());
+      voiceStream = null;
+      return;
+    }
+    const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+    const mime = candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+    voiceRecorder = new MediaRecorder(voiceStream, mime ? { mimeType: mime } : undefined);
+    voiceRecorder.ondataavailable = (event) => {
+      if (event.data && event.data.size) voiceChunks.push(event.data);
+    };
+    voiceRecorder.onstop = finishVoice;
+    voiceRecorder.start();
+    voiceStartedAt = Date.now();
+    setVoiceUI(true);
+    playSound('tick');
+    clearInterval(voiceTimer);
+    voiceTimer = setInterval(() => {
+      const seconds = Math.floor((Date.now() - voiceStartedAt) / 1000);
+      const node = $('#chat-rec-time');
+      if (node) node.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      if (seconds >= 30) stopVoice();
+    }, 200);
+  } catch (error) {
+    if (voiceStream) voiceStream.getTracks().forEach((track) => track.stop());
+    voiceStream = null;
+    voiceRecorder = null;
+    voiceHolding = false;
+    setVoiceUI(false);
+    toast('Нет доступа к микрофону');
+  }
+}
+
+function stopVoice() {
+  if (!voiceRecorder || voiceRecorder.state === 'inactive') return;
+  clearInterval(voiceTimer);
+  try {
+    voiceRecorder.stop();
+  } catch (error) {}
+}
+
+function cancelVoice() {
+  voiceCancel = true;
+  stopVoice();
+  clearInterval(voiceTimer);
+  setVoiceUI(false);
+  if (voiceStream) voiceStream.getTracks().forEach((track) => track.stop());
+  voiceStream = null;
+}
+
+async function finishVoice() {
+  const recorder = voiceRecorder;
+  const duration = (Date.now() - voiceStartedAt) / 1000;
+  const chunks = voiceChunks.slice();
+  voiceRecorder = null;
+  clearInterval(voiceTimer);
+  setVoiceUI(false);
+  if (voiceStream) voiceStream.getTracks().forEach((track) => track.stop());
+  voiceStream = null;
+  if (voiceCancel || duration < 0.4 || !chunks.length) return;
+  const mime = (recorder && recorder.mimeType) || 'audio/webm';
+  const blob = new Blob(chunks, { type: mime });
+  if (blob.size < 700) return;
+  try {
+    await sendVoiceBlob(blob, duration, mime);
+  } catch (error) {
+    toast('Голосовое не отправилось');
+  }
+}
+
+function notifyReaction(emoji) {
+  if (!state.sync.enabled) return;
+  fetch(syncBase() + '/functions/v1/couple-push', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: state.sync.key,
+      Authorization: 'Bearer ' + state.sync.key,
+    },
+    body: JSON.stringify({
+      code: state.sync.code,
+      from: state.deviceId,
+      name: myName(),
+      kind: 'reaction',
+      text: emoji,
+    }),
+  }).catch(() => {});
+}
+
+function toggleChatReaction(messageId, emoji) {
+  const message = (state.messages || []).find((item) => item.id === messageId);
+  if (!message) return;
+  if (!message.reactions || typeof message.reactions !== 'object') message.reactions = {};
+  const current = message.reactions[state.deviceId];
+  const adding = current !== emoji;
+  message.reactions[state.deviceId] = adding ? emoji : '';
+  message.updatedAt = Date.now();
+  save();
+  renderChat(true);
+  scheduleSync(200);
+  playSound('pop');
+  if (adding && message.device !== state.deviceId) notifyReaction(emoji);
+}
+
+function openChatEditSheet(message) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Редактировать</h2>',
+    '<p class="sheet-sub">Изменение увидят оба.</p>',
+    '<form class="form">',
+    '<label class="field"><span>Сообщение</span><textarea name="text" maxlength="500">', esc(message.text || ''), '</textarea></label>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="submit">Сохранить</button>',
+    '<button class="btn btn-ghost" type="button" data-close>Отмена</button>',
+    '</div></form>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelector('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = wrap.querySelector('textarea').value.trim();
+    if (!text) {
+      toast('Сообщение не может быть пустым');
+      return;
+    }
+    const target = (state.messages || []).find((item) => item.id === message.id);
+    if (!target) {
+      closeSheet();
+      return;
+    }
+    target.text = text.slice(0, 500);
+    target.editedAt = Date.now();
+    target.updatedAt = Date.now();
+    save();
+    closeSheet();
+    renderChat(true);
+    scheduleSync(200);
+    toast('Сообщение изменено');
+  });
+}
+
+function openChatDeleteConfirm(message) {
+  confirmSheet({
+    title: 'Удалить сообщение?',
+    text: 'Оно исчезнет у обоих. Это нельзя отменить.',
+    confirmLabel: 'Удалить',
+    onConfirm: () => {
+      const target = (state.messages || []).find((item) => item.id === message.id);
+      if (target) {
+        target.deleted = true;
+        target.updatedAt = Date.now();
+      }
+      save();
+      closeSheet();
+      renderChat(true);
+      scheduleSync(200);
+      playSound('delete');
+      toast('Сообщение удалено');
+    },
+  });
+}
+
+function openChatMessageActions(message) {
+  const own = message.device === state.deviceId;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Сообщение</h2>',
+    '<p class="sheet-sub">', esc(chatPreview(message)), '</p>',
+    '<div class="chat-react-row">',
+    ['❤️', '🔥', '😂', '😍'].map((emoji) =>
+      '<button type="button" data-act-react="' + emoji + '" aria-label="Реакция ' + emoji + '">' + emoji + '</button>'
+    ).join(''),
+    '</div>',
+    '<div class="chat-edit-actions">',
+    '<button class="btn btn-soft small" type="button" data-act="reply">Ответить</button>',
+    own && (message.type === 'text' || !message.type) ? '<button class="btn btn-soft small" type="button" data-act="edit">Редактировать</button>' : '',
+    own ? '<button class="btn btn-ghost small sheet-danger" type="button" data-act="delete">Удалить</button>' : '',
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelectorAll('[data-act-react]').forEach((button) => {
+    button.addEventListener('click', () => {
+      toggleChatReaction(message.id, button.dataset.actReact);
+      closeSheet();
+    });
+  });
+  const replyButton = wrap.querySelector('[data-act="reply"]');
+  if (replyButton) {
+    replyButton.addEventListener('click', () => {
+      setChatReply(message.id);
+      closeSheet();
+    });
+  }
+  const editButton = wrap.querySelector('[data-act="edit"]');
+  if (editButton) {
+    editButton.addEventListener('click', () => {
+      closeSheet();
+      openChatEditSheet(message);
+    });
+  }
+  const deleteButton = wrap.querySelector('[data-act="delete"]');
+  if (deleteButton) {
+    deleteButton.addEventListener('click', () => {
+      closeSheet();
+      openChatDeleteConfirm(message);
+    });
   }
 }
 
@@ -2299,6 +2760,8 @@ function renderAll() {
   renderDates();
   renderUs();
   renderChat();
+  renderChatBadge();
+  renderPending();
   hydratePhotos();
 }
 
@@ -2373,6 +2836,8 @@ function openMemorySheet(memory) {
     '<label class="field"><span>Что запомнилось</span>',
     '<textarea name="text" maxlength="1200" placeholder="Пара строк для памяти...">',
     memory ? esc(memory.text) : '', '</textarea></label>',
+    '<label class="field"><span>Песня (необязательно)</span>',
+    '<input name="music" maxlength="120" placeholder="Название или ссылка" value="', memory ? esc(memory.music || '') : '', '"></label>',
     '<label class="field"><span>Капсула времени (необязательно)</span>',
     '<input name="openAt" type="date" value="', memory && memory.openAt ? esc(memory.openAt) : '', '"></label>',
     '<p class="micro">Если выбрать дату в будущем, воспоминание будет закрыто до неё.</p>',
@@ -2503,6 +2968,7 @@ function openMemorySheet(memory) {
       date,
       title,
       text,
+      music: String(data.get('music') || '').trim().slice(0, 120),
       mood: draft.mood,
       photo: hasPhoto,
       photoUrl: hasPhoto ? (draft.photoData ? '' : (memory && memory.photoUrl) || '') : '',
@@ -2570,6 +3036,15 @@ function openLockedDetail(memory) {
   showSheet(wrap);
 }
 
+function musicMarkup(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  const href = /^https?:\/\//i.test(text)
+    ? text
+    : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(text);
+  return '<a class="memory-music" href="' + esc(href) + '" target="_blank" rel="noopener">🎵 ' + esc(text) + '</a>';
+}
+
 function openMemoryDetail(memory) {
   if (isLocked(memory)) {
     openLockedDetail(memory);
@@ -2581,6 +3056,7 @@ function openMemoryDetail(memory) {
     '<p class="detail-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</p>',
     photoTag(memory, 'detail-photo'),
     memory.text ? '<p class="detail-text">' + esc(memory.text) + '</p>' : '',
+    musicMarkup(memory.music),
     '<div class="reactions" data-reaction-box>', reactionButtonsMarkup(memory), '</div>',
     '<div class="sheet-actions">',
     '<button class="btn btn-primary" type="button" data-edit>Редактировать</button>',
@@ -3215,6 +3691,26 @@ function mergePoops(localPoops, remotePoops) {
   return out;
 }
 
+function mergeChatMessages(localMessages, remoteMessages) {
+  const map = new Map();
+  for (const item of [...(localMessages || []), ...(remoteMessages || [])]) {
+    if (!item || !item.id) continue;
+    const current = map.get(item.id);
+    if (!current) {
+      map.set(item.id, { ...item, reactions: { ...(item.reactions || {}) } });
+      continue;
+    }
+    const newer = (Number(item.updatedAt) || 0) > (Number(current.updatedAt) || 0) ? item : current;
+    const older = newer === item ? current : item;
+    map.set(item.id, {
+      ...current,
+      ...newer,
+      reactions: { ...(older.reactions || {}), ...(newer.reactions || {}) },
+    });
+  }
+  return Array.from(map.values());
+}
+
 function mergeJar(localJar, remoteJar) {
   const local = localJar || {};
   const remote = remoteJar || {};
@@ -3264,7 +3760,7 @@ function mergeStates(local, remote) {
     memories: mergeMemories(local.memories, remote.memories),
     dates: mergeEntities(local.dates, remote.dates),
     plans: mergeEntities(local.plans, remote.plans),
-    messages: mergeEntities(local.messages, remote.messages),
+    messages: mergeChatMessages(local.messages, remote.messages),
     jar: mergeJar(local.jar, remote.jar),
   };
 }
@@ -3328,6 +3824,7 @@ function setSyncStatus(status, message) {
   syncStatus = status;
   syncError = message || '';
   renderSync();
+  renderPending();
 }
 
 async function syncNow(reason) {
@@ -4064,11 +4561,39 @@ function wire() {
     event.target.value = '';
     sendChatPhoto(file);
   });
+  const voiceBtn = $('#chat-voice-btn');
+  if (voiceBtn) {
+    voiceBtn.addEventListener('contextmenu', (event) => event.preventDefault());
+    voiceBtn.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      if (voiceRecorder) return;
+      voiceHolding = true;
+      try {
+        voiceBtn.setPointerCapture(event.pointerId);
+      } catch (error) {}
+      startVoice();
+    });
+    voiceBtn.addEventListener('pointerup', () => {
+      voiceHolding = false;
+      stopVoice();
+    });
+    voiceBtn.addEventListener('pointercancel', () => {
+      voiceHolding = false;
+      cancelVoice();
+    });
+  }
 
   on('#idea-next', 'click', nextDateIdea);
   on('#massage-open', 'click', openMassageSheet);
   on('#jar-open', 'click', openJarSheet);
   $('#chat-form').addEventListener('submit', sendChat);
+  on('#chat-reply-cancel', 'click', clearChatReply);
+  on('#chat-list', 'click', (event) => {
+    const button = event.target.closest('[data-chat-actions]');
+    if (!button) return;
+    const message = (state.messages || []).find((item) => item.id === button.dataset.chatActions);
+    if (message) openChatMessageActions(message);
+  });
 
   on('#miss-btn', 'click', (event) => sendMiss(event.currentTarget));
   on('#fart-btn', 'click', (event) => sendFart(event.currentTarget));

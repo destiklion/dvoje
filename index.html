@@ -245,10 +245,21 @@
         <button class="link" id="chat-theme-btn" type="button">🎨 тема</button>
       </div>
       <p class="view-sub">Только вы двое. Сообщения шифруются в облаке.</p>
+      <span class="chat-pending" id="chat-pending" hidden></span>
       <div class="chat-list" id="chat-list"></div>
+      <div class="chat-reply-bar" id="chat-reply-bar" hidden>
+        <div class="chat-reply-info"><b id="chat-reply-name"></b><span id="chat-reply-text"></span></div>
+        <button type="button" id="chat-reply-cancel" aria-label="Отменить ответ">×</button>
+      </div>
+      <div class="chat-recording" id="chat-recording" hidden>
+        <span class="rec-dot" aria-hidden="true"></span>
+        <b id="chat-rec-time">0:00</b>
+        <span>Отпусти, чтобы отправить</span>
+      </div>
       <div class="chat-toolbar">
         <button type="button" id="chat-emoji-btn" aria-label="Смайлики">😊</button>
         <button type="button" id="chat-sticker-btn" aria-label="Стикеры">🐰</button>
+        <button type="button" id="chat-voice-btn" aria-label="Голосовое">🎤</button>
         <button type="button" id="chat-photo-btn" aria-label="Фото">📷</button>
         <input id="chat-photo-input" type="file" accept="image/*" hidden>
       </div>
@@ -404,6 +415,7 @@
     <button class="tab" data-tab="chat" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>
       <span>Чат</span>
+      <span class="tab-badge" id="chat-badge" hidden></span>
     </button>
     <button class="tab" data-tab="us" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 15c2.2 0 4 1.5 4.5 4"/></svg>
