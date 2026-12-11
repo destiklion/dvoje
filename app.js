@@ -1970,15 +1970,17 @@ function openMassageSheet() {
   const wrap = document.createElement('div');
   wrap.innerHTML = j(
     '<h2>Колесо массажа</h2>',
-    '<p class="sheet-sub">Кто делает массаж — решит случай.</p>',
-    '<div class="massage-wheel-wrap">',
-    '<div class="massage-wheel" id="massage-wheel">',
-    '<span class="wheel-label top">Ты</span>',
-    '<span class="wheel-label bottom" id="massage-partner-label">', esc(otherName() || 'Партнёр'), '</span>',
+    '<p class="sheet-sub">Стрелка покажет, кто делает массаж.</p>',
+    '<div class="massage-wheel-stage">',
+    '<span class="massage-pointer" aria-hidden="true"></span>',
+    '<div class="massage-wheel" id="massage-wheel"></div>',
+    '</div>',
+    '<div class="massage-legend">',
+    '<span><i class="legend-me"></i>Ты</span>',
+    '<span><i class="legend-partner"></i>', esc(otherName() || 'Партнёр'), '</span>',
     '</div>',
     '<p class="massage-result" id="massage-result">Нажми «Крутить»</p>',
     '<button class="btn btn-primary" id="massage-spin" type="button">Крутить</button>',
-    '</div>',
     '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
   );
   showSheet(wrap);
@@ -1992,13 +1994,21 @@ function openMassageSheet() {
     if (spinning) return;
     spinning = true;
     button.disabled = true;
-    angle += 1440 + Math.floor(Math.random() * 360);
+    const winnerSelf = Math.random() < 0.5;
+    // Pink half centre is at 90°, violet at 270°. Put the winner under the top arrow.
+    const desired = (winnerSelf ? 270 : 90) + (Math.random() * 80 - 40);
+    const current = ((angle % 360) + 360) % 360;
+    const delta = ((desired - current) + 360) % 360;
+    angle += 360 * 5 + delta;
     wheel.style.transform = 'rotate(' + angle + 'deg)';
     result.textContent = 'Крутится…';
     playSound('tick');
-    const giver = Math.random() < 0.5 ? myName() : otherName();
     setTimeout(() => {
-      result.innerHTML = 'Массаж делает <b>' + esc(giver || 'ты') + '</b> 💆';
+      if (winnerSelf) {
+        result.innerHTML = 'Массаж делаешь <b>ты</b> 💆';
+      } else {
+        result.innerHTML = 'Массаж делает <b>' + esc(otherName() || 'партнёр') + '</b> 💆';
+      }
       button.disabled = false;
       spinning = false;
       button.textContent = 'Ещё раз';
