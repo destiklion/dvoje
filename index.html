@@ -240,9 +240,19 @@
     </section>
 
     <section class="view" id="view-chat" data-view="chat" hidden>
-      <div class="view-head"><h1>Чат</h1></div>
+      <div class="view-head">
+        <h1>Чат</h1>
+        <button class="link" id="chat-theme-btn" type="button">🎨 тема</button>
+      </div>
       <p class="view-sub">Только вы двое. Сообщения шифруются в облаке.</p>
       <div class="chat-list" id="chat-list"></div>
+      <div class="chat-toolbar">
+        <button type="button" id="chat-emoji-btn" aria-label="Смайлики">😊</button>
+        <button type="button" id="chat-sticker-btn" aria-label="Стикеры">🐰</button>
+        <button type="button" id="chat-photo-btn" aria-label="Фото">📷</button>
+        <input id="chat-photo-input" type="file" accept="image/*" hidden>
+      </div>
+      <div class="chat-panel" id="chat-panel" hidden></div>
       <form class="chat-form" id="chat-form">
         <input id="chat-input" maxlength="500" placeholder="Напиши сообщение…" autocomplete="off" aria-label="Сообщение">
         <button type="submit" aria-label="Отправить">➤</button>

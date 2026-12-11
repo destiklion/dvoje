@@ -212,6 +212,63 @@ const DATE_IDEAS = [
   { emoji: '🍕', title: 'Свидание-сюрприз', text: 'Один выбирает место, второй — десерт. Без спойлеров.' },
 ];
 
+const STICKER_PACKS = [
+  {
+    id: 'bunny',
+    name: 'Зайки',
+    emoji: '🐰',
+    stickers: [
+      { id: 'bunny-hug', emoji: '🐰', caption: 'Обнимаю' },
+      { id: 'bunny-miss', emoji: '🐇', caption: 'Скучаю' },
+      { id: 'bunny-carrot', emoji: '🥕', caption: 'Ты моя морковка' },
+      { id: 'bunny-sleep', emoji: '😴', caption: 'Спокойной ночи' },
+      { id: 'bunny-flowers', emoji: '💐', caption: 'Для тебя' },
+      { id: 'bunny-kiss', emoji: '😘', caption: 'Целую' },
+    ],
+  },
+  {
+    id: 'love',
+    name: 'Любовь',
+    emoji: '❤️',
+    stickers: [
+      { id: 'love-heart', emoji: '❤️', caption: 'Люблю' },
+      { id: 'love-love', emoji: '🥰', caption: 'Ты лучший' },
+      { id: 'love-ring', emoji: '💍', caption: 'Навсегда' },
+      { id: 'love-letter', emoji: '💌', caption: 'Письмо тебе' },
+      { id: 'love-rose', emoji: '🌹', caption: 'Роза для тебя' },
+      { id: 'love-fire', emoji: '🔥', caption: 'Горячо' },
+    ],
+  },
+  {
+    id: 'fun',
+    name: 'Шутки',
+    emoji: '💨',
+    stickers: [
+      { id: 'fun-fart', emoji: '💨', caption: 'Пук' },
+      { id: 'fun-poop', emoji: '💩', caption: 'Кака' },
+      { id: 'fun-laugh', emoji: '😂', caption: 'Ахаха' },
+      { id: 'fun-crazy', emoji: '🤪', caption: 'Ты чего' },
+      { id: 'fun-pizza', emoji: '🍕', caption: 'Хочу пиццу' },
+      { id: 'fun-party', emoji: '🎉', caption: 'Ура!' },
+    ],
+  },
+];
+
+const CHAT_THEMES = [
+  { id: 'default', name: 'Стандарт', desc: 'Тёплый светлый', className: 'theme-default' },
+  { id: 'night', name: 'Ночь', desc: 'Тёмный и уютный', className: 'theme-night' },
+  { id: 'sakura', name: 'Сакура', desc: 'Розовый и нежный', className: 'theme-sakura' },
+  { id: 'mint', name: 'Мята', desc: 'Свежий и спокойный', className: 'theme-mint' },
+];
+
+function allStickers() {
+  return STICKER_PACKS.flatMap((pack) => pack.stickers.map((sticker) => ({ ...sticker, pack: pack.id })));
+}
+
+function stickerById(id) {
+  return allStickers().find((sticker) => sticker.id === id) || null;
+}
+
 const SYNC_DEFAULTS = {
   url: 'https://bvoyxvpuozhqgicwhyvo.supabase.co',
   key: 'sb_publishable_2v6wOG4DUXHkQCKbp56qoQ_Bucj5DWC',
@@ -261,6 +318,7 @@ function blankState() {
     sound: true,
     kawaii: false,
     role: 'me',
+    chatTheme: 'default',
     deviceId: uid(),
     profileUpdatedAt: 0,
     counters: {},
@@ -351,6 +409,7 @@ function normalize(raw) {
     sound: raw.sound !== false,
     kawaii: Boolean(raw.kawaii),
     role: raw.role === 'partner' ? 'partner' : 'me',
+    chatTheme: ['default', 'night', 'sakura', 'mint'].includes(raw.chatTheme) ? raw.chatTheme : 'default',
     poops,
     profileUpdatedAt: Number(raw.profileUpdatedAt) || 0,
     counters,
@@ -612,6 +671,18 @@ async function uploadPendingPhotos() {
       if (url) {
         memory.photoUrl = url;
         memory.updatedAt = Date.now();
+        changed = true;
+      }
+    } catch (error) {}
+  }
+  for (const message of state.messages || []) {
+    if (!message || message.deleted || message.type !== 'photo' || !message.photo || message.photoUrl) continue;
+    try {
+      const url = await uploadPhoto(message);
+      if (url) {
+        message.photoUrl = url;
+        message.updatedAt = Date.now();
+        await delPhoto(message.id);
         changed = true;
       }
     } catch (error) {}
@@ -1907,11 +1978,99 @@ function openJarSheet() {
   });
 }
 
+let lastChatPushAt = 0;
+let chatPanelMode = '';
+let activeStickerPack = 'bunny';
+
+function notifyChat(preview) {
+  if (!state.sync.enabled) return;
+  lastChatPushAt = Date.now();
+  fetch(syncBase() + '/functions/v1/couple-push', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: state.sync.key,
+      Authorization: 'Bearer ' + state.sync.key,
+    },
+    body: JSON.stringify({
+      code: state.sync.code,
+      from: state.deviceId,
+      name: myName(),
+      kind: 'chat',
+      text: String(preview || 'Новое сообщение').slice(0, 120),
+    }),
+  }).catch(() => {});
+}
+
+function applyChatTheme() {
+  const view = $('#view-chat');
+  if (view) view.dataset.chatTheme = state.chatTheme || 'default';
+}
+
+function closeChatPanel() {
+  const panel = $('#chat-panel');
+  if (panel) panel.hidden = true;
+  chatPanelMode = '';
+}
+
+function openChatPanel(mode) {
+  const panel = $('#chat-panel');
+  if (!panel) return;
+  if (chatPanelMode === mode && !panel.hidden) {
+    closeChatPanel();
+    return;
+  }
+  chatPanelMode = mode;
+  panel.hidden = false;
+  if (mode === 'emoji') renderEmojiPanel();
+  else renderStickerPanel();
+}
+
+function renderEmojiPanel() {
+  const panel = $('#chat-panel');
+  if (!panel) return;
+  const emojis = ['❤️', '😂', '🥰', '😘', '🤗', '😎', '🔥', '✨', '💋', '🌸', '🍕', '🎉', '🐱', '💨', '💩', '👍', '🙈', '🥲', '🌙', '☀️', '💐', '🎁', '🥳', '😴'];
+  panel.innerHTML = '<div class="emoji-grid">' +
+    emojis.map((emoji) => '<button type="button" data-emoji="' + emoji + '" aria-label="' + emoji + '">' + emoji + '</button>').join('') +
+    '</div>';
+  panel.querySelectorAll('[data-emoji]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const input = $('#chat-input');
+      input.value += button.dataset.emoji;
+      input.focus();
+      closeChatPanel();
+    });
+  });
+}
+
+function renderStickerPanel() {
+  const panel = $('#chat-panel');
+  if (!panel) return;
+  if (!STICKER_PACKS.some((pack) => pack.id === activeStickerPack)) activeStickerPack = STICKER_PACKS[0].id;
+  const pack = STICKER_PACKS.find((item) => item.id === activeStickerPack);
+  panel.innerHTML =
+    '<div class="sticker-tabs">' +
+    STICKER_PACKS.map((item) => '<button type="button" class="' + (item.id === activeStickerPack ? 'is-active' : '') + '" data-sticker-pack="' + item.id + '">' + item.emoji + ' ' + item.name + '</button>').join('') +
+    '</div><div class="sticker-grid">' +
+    pack.stickers.map((sticker) => '<button type="button" class="sticker-item" data-sticker="' + sticker.id + '"><span class="sticker-emoji">' + sticker.emoji + '</span><small>' + esc(sticker.caption) + '</small></button>').join('') +
+    '</div>';
+  panel.querySelectorAll('[data-sticker-pack]').forEach((button) => {
+    button.addEventListener('click', () => {
+      activeStickerPack = button.dataset.stickerPack;
+      renderStickerPanel();
+    });
+  });
+  panel.querySelectorAll('[data-sticker]').forEach((button) => {
+    button.addEventListener('click', () => sendSticker(button.dataset.sticker));
+  });
+}
+
 function renderChat(forceScroll) {
   const list = $('#chat-list');
   if (!list) return;
+  applyChatTheme();
   const messages = (state.messages || [])
-    .filter((message) => message && !message.deleted && message.text)
+    .filter((message) => message && !message.deleted && (message.text || message.type === 'photo' || message.type === 'sticker'))
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
   if (!messages.length) {
     list.dataset.lastId = '';
@@ -1925,19 +2084,42 @@ function renderChat(forceScroll) {
   list.innerHTML = messages.map((message) => {
     const created = new Date(Number(message.createdAt) || Date.now());
     const day = iso(created);
+    const mine = message.device === state.deviceId;
+    const time = created.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     let prefix = '';
     if (day !== lastDay) {
       lastDay = day;
       prefix = '<div class="chat-day">' + esc(formatFull(parseISO(day))) + '</div>';
     }
-    const time = created.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    if (message.type === 'sticker') {
+      const sticker = stickerById(message.sticker);
+      if (!sticker) return prefix;
+      return prefix + j(
+        '<div class="chat-bubble is-sticker ', mine ? 'is-mine' : '', '">',
+        '<div class="sticker-card"><span class="sticker-emoji">', sticker.emoji, '</span><span class="sticker-caption">', esc(sticker.caption), '</span></div>',
+        '<span class="chat-time">', time, '</span>',
+        '</div>'
+      );
+    }
+    if (message.type === 'photo') {
+      const photo = message.photoUrl
+        ? '<img class="chat-photo" src="' + esc(message.photoUrl) + '" alt="Фото">'
+        : '<img class="chat-photo" data-photo="' + esc(message.id) + '" alt="Фото">';
+      return prefix + j(
+        '<div class="chat-bubble has-photo ', mine ? 'is-mine' : '', '">',
+        photo,
+        '<span class="chat-time">', time, '</span>',
+        '</div>'
+      );
+    }
     return prefix + j(
-      '<div class="chat-bubble ', message.device === state.deviceId ? 'is-mine' : '', '">',
+      '<div class="chat-bubble ', mine ? 'is-mine' : '', '">',
       esc(message.text),
       '<span class="chat-time">', time, '</span>',
       '</div>'
     );
   }).join('');
+  hydratePhotos(list);
   if (!$('#view-chat').hidden && (forceScroll || changed)) {
     requestAnimationFrame(() => {
       const last = list.lastElementChild;
@@ -1955,6 +2137,7 @@ function sendChat(event) {
   if (!Array.isArray(state.messages)) state.messages = [];
   state.messages.push({
     id: uid(),
+    type: 'text',
     text: text.slice(0, 500),
     device: state.deviceId,
     createdAt: Date.now(),
@@ -1964,6 +2147,100 @@ function sendChat(event) {
   save();
   renderChat(true);
   scheduleSync(200);
+  notifyChat(text);
+}
+
+function sendSticker(stickerId) {
+  const sticker = stickerById(stickerId);
+  if (!sticker) return;
+  if (!Array.isArray(state.messages)) state.messages = [];
+  state.messages.push({
+    id: uid(),
+    type: 'sticker',
+    sticker: sticker.id,
+    text: '',
+    device: state.deviceId,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  save();
+  renderChat(true);
+  scheduleSync(200);
+  notifyChat('Стикер: ' + sticker.caption);
+  closeChatPanel();
+  playSound('sparkle');
+}
+
+async function sendChatPhoto(file) {
+  if (!file) return;
+  if (!file.type || !file.type.startsWith('image/')) {
+    toast('Выбери фото');
+    return;
+  }
+  try {
+    const id = uid();
+    const dataUrl = await compressImage(file, 1200, 0.8);
+    await putPhoto(id, dataUrl);
+    if (!Array.isArray(state.messages)) state.messages = [];
+    const message = {
+      id,
+      type: 'photo',
+      photo: true,
+      photoUrl: '',
+      text: '',
+      device: state.deviceId,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    state.messages.push(message);
+    save();
+    renderChat(true);
+    scheduleSync(200);
+    notifyChat('Фото');
+    if (state.sync.enabled) {
+      try {
+        const url = await uploadPhoto(message);
+        if (url) {
+          message.photoUrl = url;
+          message.photo = true;
+          message.updatedAt = Date.now();
+          await delPhoto(id);
+          saveQuiet();
+          renderChat(true);
+          scheduleSync(200);
+        }
+      } catch (error) {}
+    }
+  } catch (error) {
+    toast('Не получилось отправить фото');
+  }
+}
+
+function openChatThemeSheet() {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Тема чата</h2>',
+    '<p class="sheet-sub">Только на этом телефоне.</p>',
+    '<div class="chat-theme-grid">',
+    CHAT_THEMES.map((theme) => j(
+      '<button class="chat-theme-card ', theme.className, state.chatTheme === theme.id ? ' is-active' : '', '" type="button" data-pick-theme="', theme.id, '">',
+      '<b>', theme.name, '</b><small>', theme.desc, '</small>',
+      '</button>'
+    )).join(''),
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelectorAll('[data-pick-theme]').forEach((button) => {
+    button.addEventListener('click', () => {
+      state.chatTheme = button.dataset.pickTheme;
+      save();
+      applyChatTheme();
+      closeSheet();
+      toast('Тема чата изменена');
+    });
+  });
 }
 
 function openMassageSheet() {
@@ -3512,6 +3789,7 @@ function boot() {
 
 function switchTab(tab) {
   playSound('tick');
+  if (tab !== 'chat') closeChatPanel();
   $$('.tab').forEach((button) => button.classList.toggle('is-active', button.dataset.tab === tab));
   $$('.view').forEach((view) => {
     view.hidden = view.dataset.view !== tab;
@@ -3774,6 +4052,16 @@ function wire() {
   on('#push-btn', 'click', async () => {
     if (pushEnabled()) await disablePush();
     else await enablePush();
+  });
+
+  on('#chat-theme-btn', 'click', openChatThemeSheet);
+  on('#chat-emoji-btn', 'click', () => openChatPanel('emoji'));
+  on('#chat-sticker-btn', 'click', () => openChatPanel('stickers'));
+  on('#chat-photo-btn', 'click', () => $('#chat-photo-input').click());
+  $('#chat-photo-input').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    sendChatPhoto(file);
   });
 
   on('#idea-next', 'click', nextDateIdea);
