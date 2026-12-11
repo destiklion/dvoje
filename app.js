@@ -1978,13 +1978,11 @@ function openJarSheet() {
   });
 }
 
-let lastChatPushAt = 0;
 let chatPanelMode = '';
 let activeStickerPack = 'bunny';
 
 function notifyChat(preview) {
   if (!state.sync.enabled) return;
-  lastChatPushAt = Date.now();
   fetch(syncBase() + '/functions/v1/couple-push', {
     method: 'POST',
     headers: {
@@ -4057,7 +4055,10 @@ function wire() {
   on('#chat-theme-btn', 'click', openChatThemeSheet);
   on('#chat-emoji-btn', 'click', () => openChatPanel('emoji'));
   on('#chat-sticker-btn', 'click', () => openChatPanel('stickers'));
-  on('#chat-photo-btn', 'click', () => $('#chat-photo-input').click());
+  on('#chat-photo-btn', 'click', () => {
+    closeChatPanel();
+    $('#chat-photo-input').click();
+  });
   $('#chat-photo-input').addEventListener('change', (event) => {
     const file = event.target.files && event.target.files[0];
     event.target.value = '';
