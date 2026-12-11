@@ -102,6 +102,24 @@
 
       <div id="flashback"></div>
 
+      <article class="card idea-card">
+        <div class="card-top">
+          <span class="eyebrow">Идея для свидания</span>
+          <button class="link" id="idea-next" type="button">другая</button>
+        </div>
+        <span class="idea-emoji" id="idea-emoji">✨</span>
+        <p class="idea-title" id="idea-title"></p>
+        <p class="idea-text" id="idea-text"></p>
+      </article>
+
+      <article class="card massage-card">
+        <div class="card-top">
+          <span class="eyebrow">Колесо массажа</span>
+          <span class="hint">кто делает — решит случай</span>
+        </div>
+        <button class="massage-open" id="massage-open" type="button">🎡 Крутить колесо</button>
+      </article>
+
       <div class="section-head">
         <h2>Нежность</h2>
         <span class="hint">нажми, чтобы добавить</span>
@@ -221,6 +239,16 @@
       <button class="btn btn-ghost" id="add-date-2" type="button">Добавить дату</button>
     </section>
 
+    <section class="view" id="view-chat" data-view="chat" hidden>
+      <div class="view-head"><h1>Чат</h1></div>
+      <p class="view-sub">Только вы двое. Сообщения шифруются в облаке.</p>
+      <div class="chat-list" id="chat-list"></div>
+      <form class="chat-form" id="chat-form">
+        <input id="chat-input" maxlength="500" placeholder="Напиши сообщение…" autocomplete="off" aria-label="Сообщение">
+        <button type="submit" aria-label="Отправить">➤</button>
+      </form>
+    </section>
+
     <section class="view" id="view-us" data-view="us" hidden>
       <div class="view-head"><h1>Мы</h1></div>
       <p class="view-sub" id="us-sub"></p>
@@ -264,6 +292,16 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           </button>
         </form>
+      </article>
+
+      <article class="card jar-card">
+        <div class="card-top">
+          <h2>🏺 Банка</h2>
+          <span class="hint" id="jar-total">0 ₴</span>
+        </div>
+        <p class="jar-goal" id="jar-goal">На счастливую жизнь</p>
+        <div class="jar-progress"><span class="jar-fill" id="jar-fill"></span></div>
+        <button class="btn btn-soft small" id="jar-open" type="button">Открыть банку</button>
       </article>
 
       <article class="card settings">
@@ -352,6 +390,10 @@
     <button class="tab" data-tab="dates" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
       <span>Даты</span>
+    </button>
+    <button class="tab" data-tab="chat" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>
+      <span>Чат</span>
     </button>
     <button class="tab" data-tab="us" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 15c2.2 0 4 1.5 4.5 4"/></svg>

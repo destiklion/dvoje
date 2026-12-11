@@ -194,6 +194,24 @@ const QUESTIONS = [
   'За что ты любишь нашу жизнь именно такой, какая она есть?',
 ];
 
+const DATE_IDEAS = [
+  { emoji: '🧺', title: 'Пикник без телефонов', text: 'Плед, фрукты и пара часов, когда никто не смотрит в экран.' },
+  { emoji: '🍝', title: 'Одно блюдо на двоих', text: 'Выберите рецепт посложнее и готовьте вместе, не торопясь.' },
+  { emoji: '🎬', title: 'Кино дома', text: 'Плед, попкорн и фильм, который давно откладывали.' },
+  { emoji: '🚶', title: 'Новый район', text: 'Пойдите гулять туда, где ещё не были, и найдите лучшую кофейню.' },
+  { emoji: '🥐', title: 'Завтрак в постель', text: 'Кто-то готовит, кто-то выбирает музыку. Потом меняетесь.' },
+  { emoji: '🎲', title: 'Вечер настолок', text: 'Одна игра, немного азарта и договорённость не обижаться.' },
+  { emoji: '📷', title: 'Фотосессия', text: 'Погуляйте и снимите 10 кадров, которые потом распечатаете.' },
+  { emoji: '🚆', title: 'Электричка в незнакомый город', text: 'Билеты до ближайшего города, где вы ещё не гуляли.' },
+  { emoji: '🕯️', title: 'Вечер воспоминаний', text: 'Достаньте старые фото и расскажите историю каждого.' },
+  { emoji: '🌅', title: 'Встретить закат', text: 'Найдите точку с видом и просто посидите рядом.' },
+  { emoji: '🛁', title: 'Спа-вечер дома', text: 'Маски, тёплый свет и никаких дел до утра.' },
+  { emoji: '📚', title: 'Книжный и кофе', text: 'Выберите друг другу книгу по обложке и обсудите за чашкой.' },
+  { emoji: '🎧', title: 'Плейлист друг для друга', text: 'Соберите по 10 песен о вас и послушайте по очереди.' },
+  { emoji: '✉️', title: 'Письмо на будущее', text: 'Напишите друг другу письмо и откройте через год.' },
+  { emoji: '🍕', title: 'Свидание-сюрприз', text: 'Один выбирает место, второй — десерт. Без спойлеров.' },
+];
+
 const SYNC_DEFAULTS = {
   url: 'https://bvoyxvpuozhqgicwhyvo.supabase.co',
   key: 'sb_publishable_2v6wOG4DUXHkQCKbp56qoQ_Bucj5DWC',
@@ -250,6 +268,8 @@ function blankState() {
     poops: {},
     wishes: [],
     memories: [],
+    messages: [],
+    jar: { goal: 0, goalUpdatedAt: 0, entries: [] },
     dates: [],
     plans: [],
     day: { date: '', compliment: 0 },
@@ -270,6 +290,15 @@ function normalizeEntities(list) {
       photoUrl: typeof item.photoUrl === 'string' ? item.photoUrl : '',
       photo: Boolean(item.photo || item.photoUrl),
     }));
+}
+
+function normalizeJar(raw) {
+  const jar = raw && typeof raw === 'object' ? raw : {};
+  return {
+    goal: Math.max(0, Number(jar.goal) || 0),
+    goalUpdatedAt: Number(jar.goalUpdatedAt) || 0,
+    entries: normalizeEntities(jar.entries),
+  };
 }
 
 function normalize(raw) {
@@ -330,6 +359,8 @@ function normalize(raw) {
     memories: normalizeEntities(raw.memories),
     dates: normalizeEntities(raw.dates),
     plans: normalizeEntities(raw.plans),
+    messages: normalizeEntities(raw.messages),
+    jar: normalizeJar(raw.jar),
     day: { ...base.day, ...(raw.day || {}) },
     sync: { ...base.sync, ...(raw.sync || {}) },
   };
@@ -1313,6 +1344,7 @@ function renderHome() {
 
   $('#compliment-text').textContent = currentCompliment();
   renderFlashback();
+  renderIdea();
   renderCheckin();
   renderPoop();
   const questionIndex = Math.floor(startOfDay(new Date()).getTime() / 86400000) % QUESTIONS.length;
@@ -1745,6 +1777,234 @@ function renderUs() {
   renderSummary();
   renderSync();
   renderWishes();
+  renderJar();
+}
+
+let currentIdea = null;
+
+function nextDateIdea() {
+  const pool = DATE_IDEAS.filter((idea) => idea !== currentIdea);
+  currentIdea = pool[Math.floor(Math.random() * pool.length)] || DATE_IDEAS[0];
+  renderIdea();
+}
+
+function renderIdea() {
+  if (!currentIdea) currentIdea = DATE_IDEAS[Math.floor(Math.random() * DATE_IDEAS.length)];
+  const emoji = $('#idea-emoji');
+  if (!emoji) return;
+  emoji.textContent = currentIdea.emoji;
+  $('#idea-title').textContent = currentIdea.title;
+  $('#idea-text').textContent = currentIdea.text;
+}
+
+function jarTotal() {
+  return (state.jar && state.jar.entries ? state.jar.entries : [])
+    .filter((entry) => entry && !entry.deleted)
+    .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
+}
+
+function money(value) {
+  return numberFmt.format(Math.round(Number(value) || 0)) + ' ₴';
+}
+
+function renderJar() {
+  const totalNode = $('#jar-total');
+  if (!totalNode) return;
+  const total = jarTotal();
+  const goal = Number(state.jar && state.jar.goal) || 0;
+  totalNode.textContent = money(total);
+  const goalNode = $('#jar-goal');
+  if (goalNode) {
+    goalNode.textContent = goal
+      ? (total >= goal ? 'Цель ' + money(goal) + ' — накоплено 🎉' : 'Цель ' + money(goal) + ' · осталось ' + money(goal - total))
+      : 'На счастливую жизнь';
+  }
+  const fill = $('#jar-fill');
+  if (fill) fill.style.width = (goal ? Math.min(100, Math.round((total / goal) * 100)) : (total ? 100 : 0)) + '%';
+}
+
+function openJarSheet() {
+  if (!state.jar || typeof state.jar !== 'object') state.jar = { goal: 0, goalUpdatedAt: 0, entries: [] };
+  if (!Array.isArray(state.jar.entries)) state.jar.entries = [];
+  const entries = (state.jar.entries ? state.jar.entries : [])
+    .filter((entry) => entry && !entry.deleted)
+    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+  const total = jarTotal();
+  const goal = Number(state.jar && state.jar.goal) || 0;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>🏺 Банка</h2>',
+    '<p class="sheet-sub">Откладывайте на счастливую жизнь вдвоём.</p>',
+    '<p class="jar-total">', money(total), '</p>',
+    '<p class="jar-goal">', goal ? 'Цель: ' + money(goal) : 'Цель пока не задана', '</p>',
+    '<div class="jar-progress"><span class="jar-fill" style="width:', (goal ? Math.min(100, Math.round((total / goal) * 100)) : (total ? 100 : 0)), '%"></span></div>',
+    '<form id="jar-deposit" class="jar-form">',
+    '<input id="jar-amount" type="number" inputmode="numeric" min="1" max="9999999" placeholder="Сумма ₴" aria-label="Сумма">',
+    '<input id="jar-note" maxlength="60" placeholder="На что" aria-label="Заметка">',
+    '<button class="icon-btn small" type="submit" aria-label="Отложить">+</button>',
+    '</form>',
+    '<div class="jar-list">',
+    entries.length
+      ? entries.slice(0, 30).map((entry) =>
+          j(
+            '<div class="jar-row"><span>', esc(entry.note || 'Пополнение'), '<small>', formatFull(parseISO(iso(new Date(Number(entry.createdAt) || Date.now())))), '</small></span>',
+            '<b>', money(entry.amount), '</b>',
+            '<button class="row-delete" type="button" data-jar-delete="', esc(entry.id), '" aria-label="Удалить">×</button>',
+            '</div>'
+          )).join('')
+      : '<p class="jar-empty">Пока пусто. Первое пополнение — самое приятное.</p>',
+    '</div>',
+    '<form id="jar-goal-form" class="jar-goal-form">',
+    '<input id="jar-goal-input" type="number" inputmode="numeric" min="0" max="9999999" placeholder="Цель, ₴" value="', goal || '', '" aria-label="Цель">',
+    '<button class="btn btn-soft small" type="submit">Сохранить цель</button>',
+    '</form>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelector('#jar-deposit').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const amount = Math.round(Number(wrap.querySelector('#jar-amount').value));
+    if (!amount || amount < 1) {
+      toast('Введите сумму');
+      return;
+    }
+    state.jar.entries.push({
+      id: uid(),
+      amount: Math.min(amount, 9999999),
+      note: wrap.querySelector('#jar-note').value.trim().slice(0, 60),
+      device: state.deviceId,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    save();
+    renderJar();
+    closeSheet();
+    openJarSheet();
+    playSound('success');
+  });
+  wrap.querySelector('#jar-goal-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    state.jar.goal = Math.max(0, Math.round(Number(wrap.querySelector('#jar-goal-input').value) || 0));
+    state.jar.goalUpdatedAt = Date.now();
+    save();
+    renderJar();
+    closeSheet();
+    openJarSheet();
+    toast('Цель сохранена');
+  });
+  wrap.querySelectorAll('[data-jar-delete]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const entry = state.jar.entries.find((item) => item.id === button.dataset.jarDelete);
+      if (!entry) return;
+      entry.deleted = true;
+      entry.updatedAt = Date.now();
+      save();
+      renderJar();
+      closeSheet();
+      openJarSheet();
+    });
+  });
+}
+
+function renderChat(forceScroll) {
+  const list = $('#chat-list');
+  if (!list) return;
+  const messages = (state.messages || [])
+    .filter((message) => message && !message.deleted && message.text)
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+  if (!messages.length) {
+    list.dataset.lastId = '';
+    list.innerHTML = '<p class="chat-empty">Пока пусто. Напиши первое сообщение 💌</p>';
+    return;
+  }
+  const lastId = messages[messages.length - 1].id;
+  const changed = list.dataset.lastId !== lastId;
+  list.dataset.lastId = lastId;
+  let lastDay = '';
+  list.innerHTML = messages.map((message) => {
+    const created = new Date(Number(message.createdAt) || Date.now());
+    const day = iso(created);
+    let prefix = '';
+    if (day !== lastDay) {
+      lastDay = day;
+      prefix = '<div class="chat-day">' + esc(formatFull(parseISO(day))) + '</div>';
+    }
+    const time = created.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    return prefix + j(
+      '<div class="chat-bubble ', message.device === state.deviceId ? 'is-mine' : '', '">',
+      esc(message.text),
+      '<span class="chat-time">', time, '</span>',
+      '</div>'
+    );
+  }).join('');
+  if (!$('#view-chat').hidden && (forceScroll || changed)) {
+    requestAnimationFrame(() => {
+      const last = list.lastElementChild;
+      if (last) last.scrollIntoView({ block: 'end' });
+    });
+  }
+}
+
+function sendChat(event) {
+  if (event) event.preventDefault();
+  const input = $('#chat-input');
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+  if (!Array.isArray(state.messages)) state.messages = [];
+  state.messages.push({
+    id: uid(),
+    text: text.slice(0, 500),
+    device: state.deviceId,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  input.value = '';
+  save();
+  renderChat(true);
+  scheduleSync(200);
+}
+
+function openMassageSheet() {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Колесо массажа</h2>',
+    '<p class="sheet-sub">Кто делает массаж — решит случай.</p>',
+    '<div class="massage-wheel-wrap">',
+    '<div class="massage-wheel" id="massage-wheel">',
+    '<span class="wheel-label top">Ты</span>',
+    '<span class="wheel-label bottom" id="massage-partner-label">', esc(otherName() || 'Партнёр'), '</span>',
+    '</div>',
+    '<p class="massage-result" id="massage-result">Нажми «Крутить»</p>',
+    '<button class="btn btn-primary" id="massage-spin" type="button">Крутить</button>',
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  const wheel = wrap.querySelector('#massage-wheel');
+  const result = wrap.querySelector('#massage-result');
+  const button = wrap.querySelector('#massage-spin');
+  let angle = 0;
+  let spinning = false;
+  button.addEventListener('click', () => {
+    if (spinning) return;
+    spinning = true;
+    button.disabled = true;
+    angle += 1440 + Math.floor(Math.random() * 360);
+    wheel.style.transform = 'rotate(' + angle + 'deg)';
+    result.textContent = 'Крутится…';
+    playSound('tick');
+    const giver = Math.random() < 0.5 ? myName() : otherName();
+    setTimeout(() => {
+      result.innerHTML = 'Массаж делает <b>' + esc(giver || 'ты') + '</b> 💆';
+      button.disabled = false;
+      spinning = false;
+      button.textContent = 'Ещё раз';
+      playSound('success');
+    }, 3300);
+  });
 }
 
 function renderAll() {
@@ -1753,6 +2013,7 @@ function renderAll() {
   renderFeed();
   renderDates();
   renderUs();
+  renderChat();
   hydratePhotos();
 }
 
@@ -2586,6 +2847,12 @@ function payloadOf(source) {
     memories: (source.memories || []).map((item) => ({ ...item })),
     dates: (source.dates || []).map((item) => ({ ...item })),
     plans: (source.plans || []).map((item) => ({ ...item })),
+    messages: (source.messages || []).map((item) => ({ ...item })),
+    jar: {
+      goal: Number(source.jar && source.jar.goal) || 0,
+      goalUpdatedAt: Number(source.jar && source.jar.goalUpdatedAt) || 0,
+      entries: (source.jar && source.jar.entries ? source.jar.entries : []).map((item) => ({ ...item })),
+    },
   };
 }
 
@@ -2631,6 +2898,8 @@ function fromPayload(payload) {
     memories: normalizeEntities(payload.memories),
     dates: normalizeEntities(payload.dates),
     plans: normalizeEntities(payload.plans),
+    messages: normalizeEntities(payload.messages),
+    jar: normalizeJar(payload.jar),
   };
 }
 
@@ -2659,6 +2928,17 @@ function mergePoops(localPoops, remotePoops) {
     }
   }
   return out;
+}
+
+function mergeJar(localJar, remoteJar) {
+  const local = localJar || {};
+  const remote = remoteJar || {};
+  const remoteNewer = (Number(remote.goalUpdatedAt) || 0) > (Number(local.goalUpdatedAt) || 0);
+  return {
+    goal: Math.max(0, Number(remoteNewer ? remote.goal : local.goal) || 0),
+    goalUpdatedAt: Math.max(Number(local.goalUpdatedAt) || 0, Number(remote.goalUpdatedAt) || 0),
+    entries: mergeEntities(local.entries, remote.entries),
+  };
 }
 
 function mergeStates(local, remote) {
@@ -2699,6 +2979,8 @@ function mergeStates(local, remote) {
     memories: mergeMemories(local.memories, remote.memories),
     dates: mergeEntities(local.dates, remote.dates),
     plans: mergeEntities(local.plans, remote.plans),
+    messages: mergeEntities(local.messages, remote.messages),
+    jar: mergeJar(local.jar, remote.jar),
   };
 }
 
@@ -2715,6 +2997,8 @@ function applyMerged(merged) {
   state.memories = merged.memories;
   state.dates = merged.dates;
   state.plans = merged.plans;
+  state.messages = merged.messages || [];
+  state.jar = merged.jar || { goal: 0, goalUpdatedAt: 0, entries: [] };
   saveQuiet();
   renderAll();
   applyingRemote = false;
@@ -3226,6 +3510,7 @@ function switchTab(tab) {
   if (tab === 'today') renderHome();
   else if (tab === 'feed') renderFeed();
   else if (tab === 'dates') renderDates();
+  else if (tab === 'chat') renderChat(true);
   else if (tab === 'us') renderUs();
 }
 
@@ -3480,6 +3765,11 @@ function wire() {
     if (pushEnabled()) await disablePush();
     else await enablePush();
   });
+
+  on('#idea-next', 'click', nextDateIdea);
+  on('#massage-open', 'click', openMassageSheet);
+  on('#jar-open', 'click', openJarSheet);
+  $('#chat-form').addEventListener('submit', sendChat);
 
   on('#miss-btn', 'click', (event) => sendMiss(event.currentTarget));
   on('#fart-btn', 'click', (event) => sendFart(event.currentTarget));
