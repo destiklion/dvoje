@@ -375,8 +375,7 @@ function normalizeNuts(raw) {
     .filter((entry) => entry && typeof entry === 'object' && entry.id)
     .map((entry) => ({
       id: String(entry.id).slice(0, 7),
-      me: Math.max(0, Number(entry.me) || 0),
-      partner: Math.max(0, Number(entry.partner) || 0),
+      count: Math.max(0, Number(entry.count) || (Number(entry.me) || 0) + (Number(entry.partner) || 0)),
       updatedAt: Number(entry.updatedAt) || 0,
     }));
 }
@@ -1501,39 +1500,54 @@ function renderExtraStats() {
   $('#offense-me-count').textContent = numberFmt.format(sumCountValues(state.offenses && state.offenses.me));
   const nuts = currentNutsEntry();
   $('#nuts-month').textContent = monthLabel(currentMonthKey());
-  $('#nuts-me-name').textContent = state.me || 'Ты';
-  $('#nuts-partner-name').textContent = state.partner || 'Партнёр';
-  $('#nuts-me').textContent = numberFmt.format(nuts ? nuts.me : 0);
-  $('#nuts-partner').textContent = numberFmt.format(nuts ? nuts.partner : 0);
+  $('#nuts-count').textContent = numberFmt.format(nuts ? nuts.count : 0);
 }
 
-function addQuarrel() {
+function decrementDeviceCount(map, ownKey) {
+  const keys = Object.keys(map || {})
+    .filter((key) => (Number(map[key]) || 0) > 0)
+    .sort((a, b) => (a === ownKey ? -1 : b === ownKey ? 1 : 0));
+  if (!keys.length) return false;
+  map[keys[0]] = Math.max(0, (Number(map[keys[0]]) || 0) - 1);
+  return true;
+}
+
+function adjustQuarrel(delta) {
   if (!state.quarrels) state.quarrels = {};
-  state.quarrels[state.deviceId] = (Number(state.quarrels[state.deviceId]) || 0) + 1;
+  if (delta < 0) {
+    if (!decrementDeviceCount(state.quarrels, state.deviceId)) return;
+  } else {
+    state.quarrels[state.deviceId] = (Number(state.quarrels[state.deviceId]) || 0) + 1;
+  }
   save();
   renderExtraStats();
   playSound('pop');
 }
 
-function addOffense(person) {
+function adjustOffense(person, delta) {
   if (person !== 'me' && person !== 'partner') return;
   if (!state.offenses) state.offenses = { me: {}, partner: {} };
   if (!state.offenses[person]) state.offenses[person] = {};
-  state.offenses[person][state.deviceId] = (Number(state.offenses[person][state.deviceId]) || 0) + 1;
+  if (delta < 0) {
+    if (!decrementDeviceCount(state.offenses[person], state.deviceId)) return;
+  } else {
+    state.offenses[person][state.deviceId] = (Number(state.offenses[person][state.deviceId]) || 0) + 1;
+  }
   save();
   renderExtraStats();
   playSound('pop');
 }
 
-function addNut(person) {
-  if (person !== 'me' && person !== 'partner') return;
+function adjustNut(delta) {
   const key = currentMonthKey();
   let entry = (state.nuts || []).find((item) => item && item.id === key);
   if (!entry) {
-    entry = { id: key, me: 0, partner: 0, updatedAt: Date.now() };
+    entry = { id: key, count: 0, updatedAt: Date.now() };
     state.nuts.push(entry);
   }
-  entry[person] = (Number(entry[person]) || 0) + 1;
+  const next = Math.max(0, (Number(entry.count) || 0) + delta);
+  if (next === (Number(entry.count) || 0)) return;
+  entry.count = next;
   entry.updatedAt = Date.now();
   save();
   renderExtraStats();
@@ -1542,17 +1556,16 @@ function addNut(person) {
 
 function openNutsStats() {
   const entries = (state.nuts || []).slice().sort((a, b) => String(b.id).localeCompare(String(a.id)));
-  const totalMe = entries.reduce((sum, entry) => sum + (Number(entry.me) || 0), 0);
-  const totalPartner = entries.reduce((sum, entry) => sum + (Number(entry.partner) || 0), 0);
+  const total = entries.reduce((sum, entry) => sum + (Number(entry.count) || 0), 0);
   const wrap = document.createElement('div');
   wrap.innerHTML = j(
     '<h2>🥜 Статистика орешков</h2>',
     '<p class="sheet-sub">Каждый месяц начинается с нуля, а прошлые месяцы остаются здесь.</p>',
-    '<div class="nuts-stats-total"><span>', esc(state.me || 'Ты'), ': <b>', numberFmt.format(totalMe), '</b></span><span>', esc(state.partner || 'Партнёр'), ': <b>', numberFmt.format(totalPartner), '</b></span></div>',
+    '<div class="nuts-stats-total"><span>Всего орешков: <b>', numberFmt.format(total), '</b></span></div>',
     '<div class="nuts-stats-list">',
     entries.length
       ? entries.map((entry) => j(
-          '<div class="nuts-stat-row"><b>', esc(monthLabel(entry.id)), '</b><span>', esc(state.me || 'Ты'), ' — ', numberFmt.format(Number(entry.me) || 0), '</span><span>', esc(state.partner || 'Партнёр'), ' — ', numberFmt.format(Number(entry.partner) || 0), '</span></div>'
+          '<div class="nuts-stat-row"><b>', esc(monthLabel(entry.id)), '</b><span></span><span>🥜 ', numberFmt.format(Number(entry.count) || 0), '</span></div>'
         )).join('')
       : '<p class="jar-empty">Пока нет орешков. Начните в этом месяце.</p>',
     '</div>',
@@ -3820,7 +3833,7 @@ function payloadOf(source) {
       me: (source.offenses && source.offenses.me) || {},
       partner: (source.offenses && source.offenses.partner) || {},
     },
-    nuts: (source.nuts || []).map((item) => ({ ...item })),
+    nuts: (source.nuts || []).map((item) => ({ id: item.id, count: Number(item.count) || (Number(item.me) || 0) + (Number(item.partner) || 0), updatedAt: Number(item.updatedAt) || 0 })),
     jar: {
       goal: Number(source.jar && source.jar.goal) || 0,
       goalUpdatedAt: Number(source.jar && source.jar.goalUpdatedAt) || 0,
@@ -4569,18 +4582,22 @@ function wire() {
     if (button) bumpCounter(button.dataset.counter, button);
   });
 
-  on('#quarrel-add', 'click', addQuarrel);
   on('#nuts-stats', 'click', openNutsStats);
   const extraStats = $('.extra-stats');
   if (extraStats) {
     extraStats.addEventListener('click', (event) => {
+      const quarrel = event.target.closest('[data-quarrel]');
+      if (quarrel) {
+        adjustQuarrel(Number(quarrel.dataset.quarrel) || 0);
+        return;
+      }
       const offense = event.target.closest('[data-offense]');
       if (offense) {
-        addOffense(offense.dataset.offense);
+        adjustOffense(offense.dataset.offense, Number(offense.dataset.delta) || 0);
         return;
       }
       const nut = event.target.closest('[data-nut]');
-      if (nut) addNut(nut.dataset.nut);
+      if (nut) adjustNut(Number(nut.dataset.nut) || 0);
     });
   }
 

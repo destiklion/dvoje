@@ -2212,3 +2212,9 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 .nuts-stats-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
 .nuts-stat-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .nuts-stat-row b { color: var(--ink); font-size: 12px; }
+
+.offense-item { grid-template-columns: 1fr auto; }
+.offense-label { grid-column: 1 / -1; font-size: 10px; color: var(--muted); }
+.counter-buttons { display: flex; gap: 4px; grid-column: 2; grid-row: 1; }
+.nuts-total { display: flex; align-items: center; gap: 8px; margin-top: 8px; background: var(--field); border-radius: 14px; padding: 8px 10px; }
+.nuts-total b { flex: 1; font-size: 22px; color: var(--accent); }

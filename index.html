@@ -150,18 +150,27 @@
         <div class="quarrel-line">
           <span>💔 Ссоры</span>
           <b id="quarrel-count">0</b>
-          <button class="mini-plus" id="quarrel-add" type="button" aria-label="Добавить ссору">+1</button>
+          <button class="mini-plus" type="button" data-quarrel="-1" aria-label="Убавить ссору">−</button>
+          <button class="mini-plus" type="button" data-quarrel="1" aria-label="Добавить ссору">+1</button>
         </div>
         <div class="offense-grid">
           <div class="offense-item">
             <span id="offense-partner-name">Партнёр</span>
             <b id="offense-partner-count">0</b>
-            <button class="mini-plus" type="button" data-offense="partner">дулась +</button>
+            <span class="offense-label">дулась</span>
+            <div class="counter-buttons">
+              <button class="mini-plus" type="button" data-offense="partner" data-delta="-1" aria-label="Убавить">−</button>
+              <button class="mini-plus" type="button" data-offense="partner" data-delta="1" aria-label="Добавить">+</button>
+            </div>
           </div>
           <div class="offense-item">
             <span id="offense-me-name">Ты</span>
             <b id="offense-me-count">0</b>
-            <button class="mini-plus" type="button" data-offense="me">дулся +</button>
+            <span class="offense-label">дулся</span>
+            <div class="counter-buttons">
+              <button class="mini-plus" type="button" data-offense="me" data-delta="-1" aria-label="Убавить">−</button>
+              <button class="mini-plus" type="button" data-offense="me" data-delta="1" aria-label="Добавить">+</button>
+            </div>
           </div>
         </div>
         <div class="nuts-line">
@@ -169,17 +178,10 @@
             <span>🥜 Орешки · <b id="nuts-month"></b></span>
             <button class="link" id="nuts-stats" type="button">статистика</button>
           </div>
-          <div class="nuts-grid">
-            <div class="nut-item">
-              <span id="nuts-me-name">Ты</span>
-              <b id="nuts-me">0</b>
-              <button class="mini-plus" type="button" data-nut="me" aria-label="Добавить орешек">+</button>
-            </div>
-            <div class="nut-item">
-              <span id="nuts-partner-name">Партнёр</span>
-              <b id="nuts-partner">0</b>
-              <button class="mini-plus" type="button" data-nut="partner" aria-label="Добавить орешек">+</button>
-            </div>
+          <div class="nuts-total">
+            <b id="nuts-count">0</b>
+            <button class="mini-plus" type="button" data-nut="-1" aria-label="Убавить орешек">−</button>
+            <button class="mini-plus" type="button" data-nut="1" aria-label="Добавить орешек">+</button>
           </div>
         </div>
       </article>
