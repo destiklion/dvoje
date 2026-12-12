@@ -1,4 +1,4 @@
-const CACHE = 'dvoje-v43';
+const CACHE = 'dvoje-v44';
 const ASSETS = [
   './',
   './index.html',
@@ -82,7 +82,19 @@ self.addEventListener('notificationclick', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
+  if (request.method !== 'GET') return;
+  if (request.url.includes('tile.openstreetmap.org')) {
+    event.respondWith(
+      caches.open(CACHE).then((cache) =>
+        cache.match(request).then((cached) => cached || fetch(request).then((response) => {
+          if (response.ok) cache.put(request, response.clone()).catch(() => {});
+          return response;
+        }).catch(() => cached || new Response('', { status: 504 })))
+      )
+    );
+    return;
+  }
+  if (new URL(request.url).origin !== location.origin) return;
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).then((response) => {

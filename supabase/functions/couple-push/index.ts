@@ -79,17 +79,31 @@ Deno.serve(async (req) => {
     }
     const code = String(body.code ?? '');
     if (!code) return Response.json({ error: 'code required' }, { status: 400, headers: cors });
-    const from = body.from ? String(body.from) : null;
+    const from = body.kind === 'test' ? null : body.from ? String(body.from) : null;
     const who = body.name ? String(body.name) : 'Вторая половинка';
-    const kind = body.kind === 'fart' ? 'fart' : body.kind === 'chat' ? 'chat' : body.kind === 'reaction' ? 'reaction' : 'miss';
-    const title = kind === 'fart' ? 'Пук 💨' : kind === 'chat' ? '💬 ' + who : kind === 'reaction' ? '❤️ Реакция' : 'Скучаю 💖';
+    const kind = body.kind === 'fart' ? 'fart'
+      : body.kind === 'chat' ? 'chat'
+        : body.kind === 'reaction' ? 'reaction'
+          : body.kind === 'question' ? 'question'
+            : body.kind === 'test' ? 'test'
+              : 'miss';
+    const title = kind === 'fart' ? 'Пук 💨'
+      : kind === 'chat' ? '💬 ' + who
+        : kind === 'reaction' ? '❤️ Реакция'
+          : kind === 'question' ? '💬 Ответ на вопрос дня'
+            : kind === 'test' ? 'Проверка уведомлений'
+              : 'Скучаю 💖';
     const text = kind === 'fart'
       ? who + ': пук 💨'
       : kind === 'chat'
         ? String(body.text || 'Новое сообщение').slice(0, 120)
         : kind === 'reaction'
           ? who + ': ' + String(body.text || '❤️') + ' на сообщение'
-          : who + ' скучает по тебе';
+          : kind === 'question'
+            ? who + ': ' + String(body.text || 'Ответил(а) на вопрос дня').slice(0, 120)
+            : kind === 'test'
+              ? 'Всё работает 💌'
+              : who + ' скучает по тебе';
     const result = await sendToRoom(code, from, title, text, kind);
     return Response.json({ ok: true, ...result }, { headers: cors });
   } catch (error) {

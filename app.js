@@ -341,6 +341,7 @@ function blankState() {
     answers: [],
     checkinLog: [],
     places: [],
+    lastRead: {},
     dates: [],
     plans: [],
     day: { date: '', compliment: 0 },
@@ -500,6 +501,7 @@ function normalize(raw) {
     answers: normalizeEntities(raw.answers),
     checkinLog: normalizeEntities(raw.checkinLog),
     places: normalizeEntities(raw.places),
+    lastRead: normalizeTimestamps(raw.lastRead),
     day: { ...base.day, ...(raw.day || {}) },
     sync: { ...base.sync, ...(raw.sync || {}) },
   };
@@ -1874,7 +1876,7 @@ function openPlacesMap() {
   wrap.innerHTML = j(
     '<h2>Карта мест</h2>',
     '<p class="sheet-sub">Где были и куда хотите — с фото и воспоминаниями.</p>',
-    '<div class="places-search"><input id="place-search" placeholder="Найти город или место" autocomplete="off"><button type="button" id="place-search-btn">Найти</button></div>',
+    '<div class="places-search"><input id="place-search" placeholder="Найти город или место" autocomplete="off"><button type="button" id="place-search-btn">Найти</button><button type="button" id="places-near">Рядом</button></div>',
     '<div class="places-search-results" id="place-search-results"></div>',
     '<div class="places-map" id="places-map"></div>',
     '<p class="places-note" id="places-pick-note">Нажмите на карту, чтобы выбрать точку, или найдите место.</p>',
@@ -1904,6 +1906,7 @@ function openPlacesMap() {
   let tempMarker = null;
   let picked = null;
   let editingId = '';
+  let nearLocation = null;
   let placePhotoData = null;
   let placeKeepPhoto = false;
   const pins = [];
@@ -1942,10 +1945,12 @@ function openPlacesMap() {
       const memory = memoryTitleById(place.memoryId);
       const memoryObj = (state.memories || []).find((item) => item.id === place.memoryId);
       const photo = (place.photo || place.photoUrl) ? photoTag(place, 'place-popup-photo', false) : (memoryObj ? coverTag(memoryObj, 'place-popup-photo') : '');
+      const route = 'https://maps.apple.com/?daddr=' + encodeURIComponent(place.lat + ',' + place.lng);
       pin.bindPopup(
         photo + '<b>' + esc(place.title) + '</b><br>' + esc(placeKindLabel(place.kind)) +
         (memory ? '<br>🎞 ' + esc(memory) : '') +
-        (place.note ? '<br>' + esc(place.note) : '')
+        (place.note ? '<br>' + esc(place.note) : '') +
+        '<br><a href="' + route + '" target="_blank" rel="noopener">Маршрут</a>'
       );
       pin.on('popupopen', () => hydratePhotos(map.getContainer()));
       if (cluster) cluster.addLayer(pin);
@@ -1991,10 +1996,19 @@ function openPlacesMap() {
 
   function renderPlacesList() {
     const list = wrap.querySelector('#places-list');
-    const places = (state.places || []).filter((place) => place && !place.deleted).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+    const places = (state.places || []).filter((place) => place && !place.deleted).map((place) => {
+      let distance = null;
+      if (nearLocation) {
+        const dLat = (Number(place.lat) - nearLocation.lat) * Math.PI / 180;
+        const dLng = (Number(place.lng) - nearLocation.lng) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(nearLocation.lat * Math.PI / 180) * Math.cos(Number(place.lat) * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+        distance = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+      return { place, distance };
+    }).sort((a, b) => nearLocation ? a.distance - b.distance : (Number(b.place.updatedAt) || 0) - (Number(a.place.updatedAt) || 0));
     list.innerHTML = places.length
-      ? places.map((place) => j(
-          '<div class="place-row"><button class="place-main" type="button" data-place-edit="', esc(place.id), '"><span><b>', esc(place.title), '</b><small>', esc(placeKindLabel(place.kind)), memoryTitleById(place.memoryId) ? ' · 🎞 ' + esc(memoryTitleById(place.memoryId)) : '', '</small></span></button>',
+      ? places.map(({ place, distance }) => j(
+          '<div class="place-row"><button class="place-main" type="button" data-place-edit="', esc(place.id), '"><span><b>', esc(place.title), '</b><small>', esc(placeKindLabel(place.kind)), memoryTitleById(place.memoryId) ? ' · 🎞 ' + esc(memoryTitleById(place.memoryId)) : '', distance !== null ? ' · ' + (distance < 1 ? Math.round(distance * 1000) + ' м' : distance.toFixed(1) + ' км') : '', '</small></span></button>',
           '<button type="button" data-place-delete="', esc(place.id), '" aria-label="Удалить">×</button></div>'
         )).join('')
       : '<p class="jar-empty">Пока нет мест. Нажмите на карту и добавьте первое.</p>';
@@ -2059,6 +2073,21 @@ function openPlacesMap() {
     }
   };
   wrap.querySelector('#place-search-btn').addEventListener('click', search);
+  wrap.querySelector('#places-near').addEventListener('click', () => {
+    if (!navigator.geolocation) {
+      toast('Геолокация недоступна');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        nearLocation = { lat: position.coords.latitude, lng: position.coords.longitude };
+        map.setView([nearLocation.lat, nearLocation.lng], 12);
+        renderPlacesList();
+        toast('Сортировка по расстоянию');
+      },
+      () => toast('Не удалось определить местоположение')
+    );
+  });
   wrap.querySelector('#place-search').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -2167,6 +2196,72 @@ function relationshipChart(days) {
   ).join('') + '</div>';
 }
 
+async function downloadMonthlyStats() {
+  ensureCheckinLog();
+  const month = currentMonthKey();
+  const ownLog = (state.checkinLog || []).filter((entry) => entry.device === state.deviceId && String(entry.date).startsWith(month));
+  const partnerLog = (state.checkinLog || []).filter((entry) => entry.device !== state.deviceId && String(entry.date).startsWith(month));
+  const own = relationshipStatsFor(ownLog);
+  const partner = relationshipStatsFor(partnerLog);
+  const monthMemories = (state.memories || []).filter((memory) => !memory.deleted && String(memory.date).startsWith(month)).length;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1080;
+  canvas.height = 1350;
+  const ctx = canvas.getContext('2d');
+  const styles = getComputedStyle(document.documentElement);
+  const accent = styles.getPropertyValue('--accent').trim() || '#D9435F';
+  const accent2 = styles.getPropertyValue('--accent-2').trim() || '#F07A5A';
+  const gradient = ctx.createLinearGradient(0, 0, 1080, 1350);
+  gradient.addColorStop(0, accent);
+  gradient.addColorStop(1, accent2);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 1080, 1350);
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.font = '600 26px -apple-system, Helvetica, sans-serif';
+  ctx.fillText('Д В О Е · ОТЧЁТ ЗА МЕСЯЦ', 70, 100);
+  ctx.fillStyle = '#fff';
+  ctx.font = '600 66px Georgia, serif';
+  ctx.fillText(monthLabel(month), 70, 210);
+  ctx.font = '400 30px Georgia, serif';
+  ctx.fillText(state.me + ' и ' + state.partner, 74, 265);
+
+  const drawPerson = (title, stats, y) => {
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 40px Georgia, serif';
+    ctx.fillText(title, 74, y);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = '400 26px -apple-system, Helvetica, sans-serif';
+    ctx.fillText('Отметок: ' + stats.total + '   ·   Серия: ' + stats.streak + '   ·   Тёплый месяц: ' + (stats.warmMonth ? monthLabel(stats.warmMonth) : '—'), 74, y + 46);
+    const moods = ['🥰', '😊', '😐', '😴', '🥲'];
+    ctx.font = '400 30px -apple-system, Helvetica, sans-serif';
+    ctx.fillText(moods.map((mood) => mood + ' ' + (stats.counts[mood] || 0)).join('   '), 74, y + 100);
+  };
+  drawPerson('Ты', own, 410);
+  drawPerson(otherName() || 'Партнёр', partner, 620);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.font = '600 42px Georgia, serif';
+  ctx.fillText('Воспоминаний за месяц: ' + monthMemories, 74, 850);
+  ctx.font = '400 24px -apple-system, Helvetica, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.fillText('наша история · ' + monthLabel(month), 74, 1250);
+
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.95));
+  if (!blob) {
+    toast('Не получилось собрать отчёт');
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'dvoje-report-' + month + '.png';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('Отчёт за месяц готов');
+}
+
 function openRelationshipStats() {
   ensureCheckinLog();
   const ownLog = (state.checkinLog || []).filter((entry) => entry.device === state.deviceId);
@@ -2190,9 +2285,11 @@ function openRelationshipStats() {
     '<p class="sheet-sub">Отдельно у каждого: настроение, серия и тёплый месяц.</p>',
     person('Ты', own),
     person(otherName() || 'Партнёр', partner),
+    '<div class="sheet-actions"><button class="btn btn-primary" type="button" data-month-report>Отчёт за месяц картинкой</button></div>',
     '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
   );
   showSheet(wrap);
+  wrap.querySelector('[data-month-report]').addEventListener('click', downloadMonthlyStats);
   wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
 }
 
@@ -2241,6 +2338,7 @@ function submitQuestionAnswer(event) {
   save();
   renderQuestion();
   scheduleSync(200);
+  notifyQuestion(text);
   toast('Ответ сохранён');
 }
 
@@ -2903,6 +3001,9 @@ function openJarSheet() {
 let chatPanelMode = '';
 let chatReplyTo = '';
 let chatQuery = '';
+let lastTypingSent = 0;
+let typingTimer = null;
+let lastReadSent = 0;
 let voiceRecorder = null;
 let voiceStream = null;
 let voiceChunks = [];
@@ -3173,12 +3274,73 @@ function togglePin(messageId) {
   toast(message.pinned ? 'Закреплено' : 'Откреплено');
 }
 
+function partnerReadAt() {
+  const entries = Object.entries(state.lastRead || {})
+    .filter(([device, timestamp]) => device !== state.deviceId && Number(timestamp) > 0)
+    .map(([, timestamp]) => Number(timestamp));
+  return entries.length ? Math.max(...entries) : 0;
+}
+
+function touchRead() {
+  if (!state.sync || !state.sync.enabled) return;
+  const now = Date.now();
+  if (now - lastReadSent < 5000) return;
+  lastReadSent = now;
+  if (!state.lastRead) state.lastRead = {};
+  state.lastRead[state.deviceId] = now;
+  saveQuiet();
+  dirty = true;
+  scheduleSync(300);
+  if (realtimeReady) {
+    realtimeSend({
+      topic: realtimeTopic,
+      event: 'broadcast',
+      payload: { type: 'broadcast', event: 'read', payload: { device: state.deviceId, at: now } },
+      ref: String(++realtimeRef),
+    });
+  }
+}
+
+function showTyping(name) {
+  const node = $('#chat-typing');
+  if (!node) return;
+  node.textContent = (name || otherName() || 'Партнёр') + ' печатает…';
+  node.hidden = false;
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => { node.hidden = true; }, 2500);
+}
+
+function sendTyping() {
+  if (!state.sync.enabled || !realtimeReady) return;
+  const now = Date.now();
+  if (now - lastTypingSent < 1200) return;
+  lastTypingSent = now;
+  realtimeSend({
+    topic: realtimeTopic,
+    event: 'broadcast',
+    payload: { type: 'broadcast', event: 'typing', payload: { name: myName() } },
+    ref: String(++realtimeRef),
+  });
+}
+
+function shareChatMessage(message) {
+  const text = message.text ? message.text : chatPreview(message);
+  if (navigator.share) {
+    navigator.share({ title: 'Двое', text }).catch(() => {});
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).then(() => toast('Скопировано')).catch(() => {});
+  } else {
+    toast('Не получилось поделиться');
+  }
+}
+
 function renderChat(forceScroll) {
   const list = $('#chat-list');
   if (!list) return;
   applyChatTheme();
   renderChatPresence();
   renderPinned();
+  if (!$('#view-chat').hidden) touchRead();
   const messages = (state.messages || [])
     .filter((message) => message && !message.deleted && (message.text || ['photo', 'video', 'sticker', 'voice'].includes(message.type)))
     .filter((message) => !chatQuery || (message.text || chatPreview(message)).toLowerCase().includes(chatQuery))
@@ -3201,6 +3363,7 @@ function renderChat(forceScroll) {
     const mine = message.device === state.deviceId;
     const time = created.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     const edited = message.editedAt ? ' · изм.' : '';
+    const readMark = mine ? (partnerReadAt() >= (Number(message.createdAt) || 0) ? ' ✓✓' : ' ✓') : '';
     const reactions = chatReactionsMarkup(message);
     const more = chatMoreMarkup(message);
     let prefix = '';
@@ -3215,7 +3378,7 @@ function renderChat(forceScroll) {
         '<div class="chat-bubble is-sticker ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
         '<div class="sticker-card"><img class="sticker-image" src="', sticker.src, '" alt="', esc(sticker.caption), '"></div>',
-        '<span class="chat-time">', time, edited, '</span>',
+        '<span class="chat-time">', time, edited, readMark, '</span>',
         reactions,
         more,
         '</div>'
@@ -3231,7 +3394,7 @@ function renderChat(forceScroll) {
         '<div class="chat-bubble has-photo ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
         video,
-        '<span class="chat-time">', time, edited, '</span>',
+        '<span class="chat-time">', time, edited, readMark, '</span>',
         reactions,
         more,
         '</div>'
@@ -3243,7 +3406,7 @@ function renderChat(forceScroll) {
         '<div class="chat-bubble has-photo ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
         photo,
-        '<span class="chat-time">', time, edited, '</span>',
+        '<span class="chat-time">', time, edited, readMark, '</span>',
         reactions,
         more,
         '</div>'
@@ -3257,7 +3420,7 @@ function renderChat(forceScroll) {
         '<div class="chat-bubble has-audio ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
         audio,
-        '<span class="chat-time">', time, edited, '</span>',
+        '<span class="chat-time">', time, edited, readMark, '</span>',
         reactions,
         more,
         '</div>'
@@ -3267,7 +3430,7 @@ function renderChat(forceScroll) {
       '<div class="chat-bubble ', mine ? 'is-mine' : '', '">',
       chatReplyMarkup(message),
       esc(message.text),
-      '<span class="chat-time">', time, edited, '</span>',
+      '<span class="chat-time">', time, edited, readMark, '</span>',
       reactions,
       more,
       '</div>'
@@ -3308,6 +3471,8 @@ function sendChat(event) {
   renderChat(true);
   scheduleSync(200);
   notifyChat(text);
+  const typingNode = $('#chat-typing');
+  if (typingNode) typingNode.hidden = true;
   clearChatReply();
 }
 
@@ -3664,6 +3829,43 @@ async function finishVoice() {
   }
 }
 
+function sendTestPush() {
+  if (!state.sync.enabled) {
+    toast('Сначала подключи синхронизацию');
+    return;
+  }
+  fetch(syncBase() + '/functions/v1/couple-push', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: state.sync.key,
+      Authorization: 'Bearer ' + state.sync.key,
+    },
+    body: JSON.stringify({ code: state.sync.code, name: myName(), kind: 'test' }),
+  }).then((response) => {
+    toast(response.ok ? 'Проверка отправлена' : 'Не получилось отправить');
+  }).catch(() => toast('Не получилось отправить'));
+}
+
+function notifyQuestion(text) {
+  if (!state.sync.enabled) return;
+  fetch(syncBase() + '/functions/v1/couple-push', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: state.sync.key,
+      Authorization: 'Bearer ' + state.sync.key,
+    },
+    body: JSON.stringify({
+      code: state.sync.code,
+      from: state.deviceId,
+      name: myName(),
+      kind: 'question',
+      text: String(text || '').slice(0, 120),
+    }),
+  }).catch(() => {});
+}
+
 function notifyReaction(emoji) {
   if (!state.sync.enabled) return;
   fetch(syncBase() + '/functions/v1/couple-push', {
@@ -3770,6 +3972,7 @@ function openChatMessageActions(message) {
     '<div class="chat-edit-actions">',
     '<button class="btn btn-soft small" type="button" data-act="reply">Ответить</button>',
     '<button class="btn btn-soft small" type="button" data-act="pin">', message.pinned ? 'Открепить' : 'Закрепить', '</button>',
+    '<button class="btn btn-soft small" type="button" data-act="share">Переслать</button>',
     own && (message.type === 'text' || !message.type) ? '<button class="btn btn-soft small" type="button" data-act="edit">Редактировать</button>' : '',
     own ? '<button class="btn btn-ghost small sheet-danger" type="button" data-act="delete">Удалить</button>' : '',
     '</div>',
@@ -3788,6 +3991,13 @@ function openChatMessageActions(message) {
     replyButton.addEventListener('click', () => {
       closeSheet();
       setChatReply(message.id);
+    });
+  }
+  const shareButton = wrap.querySelector('[data-act="share"]');
+  if (shareButton) {
+    shareButton.addEventListener('click', () => {
+      closeSheet();
+      shareChatMessage(message);
     });
   }
   const pinButton = wrap.querySelector('[data-act="pin"]');
@@ -4562,6 +4772,61 @@ function icsDate(date) {
 
 let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 
+function openPlanSheet(defaultDate) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Новый план</h2>',
+    '<p class="sheet-sub">Можно поставить дату — придёт напоминание.</p>',
+    '<form class="form">',
+    '<label class="field"><span>План</span><input name="text" maxlength="80" placeholder="Например, поездка в горы" required></label>',
+    '<label class="field"><span>Дата (необязательно)</span><input name="date" type="date" value="', esc(defaultDate || ''), '"></label>',
+    '<div class="sheet-actions"><button class="btn btn-primary" type="submit">Сохранить</button><button class="btn btn-ghost" type="button" data-close>Отмена</button></div>',
+    '</form>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelector('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const text = String(data.get('text') || '').trim();
+    if (!text) return;
+    state.plans.push({
+      id: uid(),
+      text: text.slice(0, 80),
+      date: String(data.get('date') || '').trim(),
+      done: false,
+      updatedAt: Date.now(),
+    });
+    save();
+    closeSheet();
+    renderDates();
+    toast('План добавлен');
+  });
+}
+
+function openCalendarDay(date) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>', esc(formatFull(parseISO(date))), '</h2>',
+    '<p class="sheet-sub">Что добавить на этот день?</p>',
+    '<div class="sheet-actions">',
+    '<button class="btn btn-primary" type="button" data-day-date>Дату</button>',
+    '<button class="btn btn-soft" type="button" data-day-plan>План</button>',
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelector('[data-day-date]').addEventListener('click', () => {
+    closeSheet();
+    openDateSheet(null, date);
+  });
+  wrap.querySelector('[data-day-plan]').addEventListener('click', () => {
+    closeSheet();
+    openPlanSheet(date);
+  });
+}
+
 function renderMonthCalendar() {
   const title = $('#month-title');
   const grid = $('#month-grid');
@@ -4600,10 +4865,10 @@ function renderMonthCalendar() {
     const date = new Date(year, month, day);
     const key = iso(date);
     const dayEvents = events[key] || [];
-    html += '<div class="month-day ' + (dayEvents.length ? 'has-events ' : '') + (key === todayKey ? 'today' : '') + '">' +
+    html += '<button type="button" class="month-day ' + (dayEvents.length ? 'has-events ' : '') + (key === todayKey ? 'today' : '') + '" data-calendar-day="' + key + '">' +
       '<b>' + day + '</b>' +
       dayEvents.slice(0, 2).map((event) => '<span class="month-event">' + (event.kind === 'plan' ? '• ' : '') + esc(event.title) + '</span>').join('') +
-      '</div>';
+      '</button>';
   }
   grid.innerHTML = html;
 }
@@ -4738,7 +5003,7 @@ async function printBook() {
   toast('В окне печати выберите «Сохранить в PDF»');
 }
 
-function openDateSheet(item) {
+function openDateSheet(item, defaultDate) {
   const editing = Boolean(item);
   const draft = { emoji: item && item.emoji ? item.emoji : DATE_EMOJI[0] };
 
@@ -4759,7 +5024,7 @@ function openDateSheet(item) {
     '<input name="title" maxlength="60" required placeholder="Например, годовщина" value="',
     item ? esc(item.title) : '', '"></label>',
     '<label class="field"><span>Дата</span>',
-    '<input name="date" type="date" required value="', item ? esc(item.date) : iso(), '"></label>',
+    '<input name="date" type="date" required value="', item ? esc(item.date) : esc(defaultDate || iso()), '"></label>',
     '<label class="switch"><span>Повторять каждый год</span>',
     '<input type="checkbox" name="yearly" ', !item || item.yearly ? 'checked' : '', '></label>',
     '<div class="sheet-actions">',
@@ -5119,6 +5384,7 @@ function payloadOf(source) {
     answers: (source.answers || []).map((item) => ({ ...item })),
     checkinLog: (source.checkinLog || []).map((item) => ({ ...item })),
     places: (source.places || []).map((item) => ({ ...item })),
+    lastRead: source.lastRead || {},
     jar: {
       goal: Number(source.jar && source.jar.goal) || 0,
       goalUpdatedAt: Number(source.jar && source.jar.goalUpdatedAt) || 0,
@@ -5185,6 +5451,7 @@ function fromPayload(payload) {
     answers: normalizeEntities(payload.answers),
     checkinLog: normalizeEntities(payload.checkinLog),
     places: normalizeEntities(payload.places),
+    lastRead: normalizeTimestamps(payload.lastRead),
   };
 }
 
@@ -5306,6 +5573,7 @@ function mergeStates(local, remote) {
     answers: mergeEntities(local.answers, remote.answers),
     checkinLog: mergeEntities(local.checkinLog, remote.checkinLog),
     places: mergeEntities(local.places, remote.places),
+    lastRead: mergeDeviceCounts(local.lastRead, remote.lastRead),
   };
 }
 
@@ -5331,6 +5599,7 @@ function applyMerged(merged) {
   state.answers = merged.answers || [];
   state.checkinLog = merged.checkinLog || [];
   state.places = merged.places || [];
+  state.lastRead = merged.lastRead || {};
   saveQuiet();
   renderAll();
   applyingRemote = false;
@@ -5512,6 +5781,17 @@ async function realtimeStart() {
     if (message.event === 'broadcast' && message.payload && message.payload.event === 'sync') {
       clearTimeout(realtimeSyncTimer);
       realtimeSyncTimer = setTimeout(() => syncNow('realtime'), 250);
+    }
+    if (message.event === 'broadcast' && message.payload && message.payload.event === 'typing') {
+      showTyping(message.payload.payload && message.payload.payload.name);
+    }
+    if (message.event === 'broadcast' && message.payload && message.payload.event === 'read') {
+      const data = message.payload.payload || {};
+      if (data.device && data.device !== state.deviceId) {
+        state.lastRead = state.lastRead || {};
+        state.lastRead[data.device] = Math.max(Number(state.lastRead[data.device]) || 0, Number(data.at) || Date.now());
+        renderChat();
+      }
     }
   };
   realtimeSocket.onclose = () => {
@@ -5946,6 +6226,10 @@ function wire() {
     calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1);
     renderMonthCalendar();
   });
+  on('#month-grid', 'click', (event) => {
+    const cell = event.target.closest('[data-calendar-day]');
+    if (cell) openCalendarDay(cell.dataset.calendarDay);
+  });
 
   $('#anniversary').addEventListener('click', openAnniversarySheet);
 
@@ -6157,6 +6441,7 @@ function wire() {
     renderAll();
   });
 
+  on('#push-test', 'click', sendTestPush);
   on('#push-btn', 'click', async () => {
     if (pushEnabled()) await disablePush();
     else await enablePush();
@@ -6184,6 +6469,7 @@ function wire() {
     if (bar) bar.hidden = true;
     renderChat();
   });
+  on('#chat-input', 'input', () => sendTyping());
   on('#chat-search-input', 'input', (event) => {
     chatQuery = (event.target.value || '').trim().toLowerCase();
     renderChat();

@@ -323,6 +323,7 @@
         <button type="button" id="chat-search-close" aria-label="Закрыть поиск">×</button>
       </div>
       <div class="chat-pinned" id="chat-pinned" hidden></div>
+      <p class="chat-typing" id="chat-typing" hidden></p>
       <div class="chat-list" id="chat-list"></div>
       <div class="chat-reply-bar" id="chat-reply-bar" hidden>
         <div class="chat-reply-info"><b id="chat-reply-name"></b><span id="chat-reply-text"></span></div>
@@ -443,7 +444,7 @@
 
         <div class="row">
           <span>Уведомления</span>
-          <button class="btn btn-soft small" id="push-btn" type="button">Включить</button>
+          <span class="push-actions"><button class="link small" id="push-test" type="button">Проверить</button><button class="btn btn-soft small" id="push-btn" type="button">Включить</button></span>
         </div>
 
         <div class="row column">
