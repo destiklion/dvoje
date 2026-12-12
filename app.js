@@ -1,6 +1,6 @@
 const STORE = 'dvoje.v1';
 const APP_VERSION = '2026.12.12';
-const APP_BUILD = 47;
+const APP_BUILD = 48;
 const VAPID_PUBLIC_KEY = 'BKG0UDeR4GWKFrMBN8HNb_w41up7RF8GP1M_4UDbTdXEu2WEFVcLTAzPqtPYg9iUFC1c-8R2lHFES1s69d5df_4';
 const PUSH_FLAG = 'dvoje.push';
 
@@ -3290,8 +3290,8 @@ function chatAuthor(message) {
 function chatPreview(message) {
   if (!message) return 'Сообщение';
   if (message.deleted) return 'Сообщение удалено';
-  if (message.type === 'photo') return 'Фото';
-  if (message.type === 'video') return 'Видео';
+  if (message.type === 'photo') return message.caption ? message.caption : 'Фото';
+  if (message.type === 'video') return message.caption ? message.caption : 'Видео';
   if (message.type === 'voice') return 'Голосовое сообщение';
   if (message.type === 'sticker') {
     const sticker = stickerById(message.sticker);
@@ -3499,7 +3499,8 @@ function renderChat(forceScroll) {
       return prefix + j(
         '<div class="chat-bubble has-photo ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
-        video,
+        '<div class="chat-media-open" data-media-message="', esc(message.id), '">', video, '</div>',
+        message.caption ? '<div class="chat-caption">' + esc(message.caption) + '</div>' : '',
         '<span class="chat-time">', time, edited, readMark, '</span>',
         reactions,
         more,
@@ -3511,7 +3512,8 @@ function renderChat(forceScroll) {
       return prefix + j(
         '<div class="chat-bubble has-photo ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
-        photo,
+        '<div class="chat-media-open" data-media-message="', esc(message.id), '">', photo, '</div>',
+        message.caption ? '<div class="chat-caption">' + esc(message.caption) + '</div>' : '',
         '<span class="chat-time">', time, edited, readMark, '</span>',
         reactions,
         more,
@@ -3626,6 +3628,7 @@ async function sendChatPhoto(file) {
       photo: true,
       photoUrl: '',
       text: '',
+      caption: '',
       replyTo: chatReplyTo || '',
       device: state.deviceId,
       createdAt: Date.now(),
@@ -3705,6 +3708,7 @@ async function sendChatVideo(file) {
       mime: file.type || 'video/mp4',
       duration: Math.round(duration),
       text: '',
+      caption: '',
       replyTo: chatReplyTo || '',
       device: state.deviceId,
       createdAt: Date.now(),
@@ -4294,6 +4298,136 @@ async function forceAppUpdate() {
   window.location.reload();
 }
 
+let mediaViewerItems = [];
+let mediaViewerIndex = 0;
+let mediaTouchStart = null;
+
+function chatMediaItems() {
+  return (state.messages || []).filter((message) => message && !message.deleted && (message.type === 'photo' || message.type === 'video'));
+}
+
+function viewerVideoTag(message) {
+  if (message.videoUrl) {
+    return message.videoEnc
+      ? '<video class="viewer-media" controls playsinline preload="metadata" data-enc-video="' + esc(message.videoUrl) + '" data-mime="' + esc(message.mime || 'video/mp4') + '"></video>'
+      : '<video class="viewer-media" controls playsinline preload="metadata" src="' + esc(message.videoUrl) + '"></video>';
+  }
+  return '<video class="viewer-media" controls playsinline preload="metadata" data-local-video="' + esc(message.id) + '"></video>';
+}
+
+function renderMediaViewer() {
+  const message = mediaViewerItems[mediaViewerIndex];
+  if (!message) {
+    closeMediaViewer();
+    return;
+  }
+  const stage = $('#media-stage');
+  stage.innerHTML = message.type === 'video' ? viewerVideoTag(message) : photoTag(message, 'viewer-media', true);
+  hydratePhotos(stage);
+  $('#media-counter').textContent = (mediaViewerIndex + 1) + ' / ' + mediaViewerItems.length;
+  const caption = $('#media-caption');
+  if (caption) caption.value = message.caption || '';
+}
+
+function openMediaViewer(messageId) {
+  mediaViewerItems = chatMediaItems();
+  mediaViewerIndex = Math.max(0, mediaViewerItems.findIndex((message) => message.id === messageId));
+  if (!mediaViewerItems.length) return;
+  $('#media-viewer').hidden = false;
+  renderMediaViewer();
+}
+
+function closeMediaViewer() {
+  $('#media-viewer').hidden = true;
+  $('#media-stage').innerHTML = '';
+}
+
+function moveMedia(delta) {
+  if (!mediaViewerItems.length) return;
+  mediaViewerIndex = (mediaViewerIndex + delta + mediaViewerItems.length) % mediaViewerItems.length;
+  renderMediaViewer();
+}
+
+async function mediaBlobForMessage(message) {
+  if (!message) return null;
+  if (message.type === 'photo') {
+    if (message.photoEnc && message.photoUrl) {
+      const url = await decryptMediaUrl(message.photoUrl, 'image/jpeg');
+      return url ? fetch(url).then((response) => response.blob()) : null;
+    }
+    if (message.photoUrl) {
+      const response = await fetch(message.photoUrl);
+      return response.ok ? response.blob() : null;
+    }
+    const data = await getPhoto(message.id);
+    return data ? fetch(data).then((response) => response.blob()) : null;
+  }
+  if (message.type === 'video') {
+    if (message.videoEnc && message.videoUrl) {
+      const url = await decryptMediaUrl(message.videoUrl, message.mime || 'video/mp4');
+      return url ? fetch(url).then((response) => response.blob()) : null;
+    }
+    if (message.videoUrl) {
+      const response = await fetch(message.videoUrl);
+      return response.ok ? response.blob() : null;
+    }
+    const data = await getPhoto(message.id);
+    return data ? fetch(data).then((response) => response.blob()) : null;
+  }
+  return null;
+}
+
+async function saveViewerMedia() {
+  const message = mediaViewerItems[mediaViewerIndex];
+  if (!message) return;
+  try {
+    const blob = await mediaBlobForMessage(message);
+    if (!blob) {
+      toast('Не удалось сохранить');
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'dvoje-' + message.id + (message.type === 'video' ? '.mp4' : '.jpg');
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast('Сохранено');
+  } catch (error) {
+    toast('Не удалось сохранить');
+  }
+}
+
+function deleteViewerMedia() {
+  const message = mediaViewerItems[mediaViewerIndex];
+  if (!message) return;
+  if (!window.confirm('Удалить это медиа?')) return;
+  message.deleted = true;
+  message.updatedAt = Date.now();
+  if (message.videoUrl) removeRemoteMediaItem({ url: message.videoUrl }).catch(() => {});
+  if (message.photoUrl) removeRemoteMediaItem({ url: message.photoUrl }).catch(() => {});
+  save();
+  renderChat();
+  scheduleSync(200);
+  closeMediaViewer();
+}
+
+function saveViewerCaption() {
+  const message = mediaViewerItems[mediaViewerIndex];
+  const input = $('#media-caption');
+  if (!message || !input) return;
+  const next = input.value.trim().slice(0, 120);
+  if (next === (message.caption || '')) return;
+  message.caption = next;
+  message.updatedAt = Date.now();
+  save();
+  renderChat();
+  scheduleSync(200);
+  toast(next ? 'Подпись сохранена' : 'Подпись убрана');
+}
+
 function openChatMediaGallery() {
   const media = (state.messages || []).filter((message) => message && !message.deleted && (message.type === 'photo' || message.type === 'video'));
   const wrap = document.createElement('div');
@@ -4309,7 +4443,7 @@ function openChatMediaGallery() {
                 : '<video controls playsinline preload="metadata" src="' + esc(message.videoUrl) + '"></video>')
               : '<video controls playsinline preload="metadata" data-local-video="' + esc(message.id) + '"></video>')
             : photoTag(message, '', false);
-          return '<div class="chat-gallery-item">' + inner + '</div>';
+          return '<div class="chat-gallery-item" data-media-message="' + esc(message.id) + '">' + inner + '</div>';
         }).join('') + '</div>'
       : '<img class="empty-illustration" src="illustrations/empty-chat.svg" alt=""><p class="jar-empty">Пока нет фото и видео.</p>',
     '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
@@ -4317,6 +4451,9 @@ function openChatMediaGallery() {
   showSheet(wrap);
   hydratePhotos(wrap);
   wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelectorAll('[data-media-message]').forEach((item) => {
+    item.addEventListener('click', () => openMediaViewer(item.dataset.mediaMessage));
+  });
 }
 
 function openChatThemeSheet() {
@@ -6689,6 +6826,32 @@ function wire() {
     renderChat();
   });
   on('#chat-gallery-btn', 'click', openChatMediaGallery);
+  on('#chat-list', 'click', (event) => {
+    const media = event.target.closest('[data-media-message]');
+    if (media) openMediaViewer(media.dataset.mediaMessage);
+  });
+  on('#media-close', 'click', closeMediaViewer);
+  on('#media-prev', 'click', () => moveMedia(-1));
+  on('#media-next', 'click', () => moveMedia(1));
+  on('#media-save', 'click', saveViewerMedia);
+  on('#media-delete', 'click', deleteViewerMedia);
+  on('#media-caption', 'change', saveViewerCaption);
+  $('#media-stage').addEventListener('touchstart', (event) => {
+    mediaTouchStart = event.touches[0] ? event.touches[0].clientX : null;
+  }, { passive: true });
+  $('#media-stage').addEventListener('touchend', (event) => {
+    if (mediaTouchStart == null) return;
+    const end = event.changedTouches[0] ? event.changedTouches[0].clientX : mediaTouchStart;
+    const delta = end - mediaTouchStart;
+    mediaTouchStart = null;
+    if (Math.abs(delta) > 45) moveMedia(delta < 0 ? 1 : -1);
+  }, { passive: true });
+  document.addEventListener('keydown', (event) => {
+    if ($('#media-viewer').hidden) return;
+    if (event.key === 'Escape') closeMediaViewer();
+    if (event.key === 'ArrowLeft') moveMedia(-1);
+    if (event.key === 'ArrowRight') moveMedia(1);
+  });
   on('#chat-theme-btn', 'click', openChatThemeSheet);
   on('#chat-emoji-btn', 'click', () => openChatPanel('emoji'));
   on('#chat-sticker-btn', 'click', () => openChatPanel('stickers'));

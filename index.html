@@ -589,6 +589,23 @@ grant execute on function public.couple_pull(text) to anon;
 grant execute on function public.couple_push(text, jsonb, bigint) to anon;
 </template>
 
+<div class="media-viewer" id="media-viewer" hidden>
+  <div class="media-top">
+    <button type="button" id="media-close" aria-label="Закрыть">×</button>
+    <span id="media-counter"></span>
+    <span class="media-actions">
+      <button type="button" id="media-save" aria-label="Сохранить">↓</button>
+      <button type="button" id="media-delete" aria-label="Удалить">🗑</button>
+    </span>
+  </div>
+  <div class="media-stage" id="media-stage"></div>
+  <div class="media-bottom">
+    <button type="button" class="media-arrow" id="media-prev" aria-label="Предыдущее">‹</button>
+    <input id="media-caption" maxlength="120" placeholder="Подпись…">
+    <button type="button" class="media-arrow" id="media-next" aria-label="Следующее">›</button>
+  </div>
+</div>
+
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/leaflet.markercluster.js"></script>
 <script src="app.js" type="module"></script>
