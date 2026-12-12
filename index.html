@@ -142,6 +142,48 @@
         </button>
       </div>
 
+      <article class="card extra-stats">
+        <div class="card-top">
+          <span class="eyebrow">Наши счётчики</span>
+          <span class="hint">шутливая статистика</span>
+        </div>
+        <div class="quarrel-line">
+          <span>💔 Ссоры</span>
+          <b id="quarrel-count">0</b>
+          <button class="mini-plus" id="quarrel-add" type="button" aria-label="Добавить ссору">+1</button>
+        </div>
+        <div class="offense-grid">
+          <div class="offense-item">
+            <span id="offense-partner-name">Партнёр</span>
+            <b id="offense-partner-count">0</b>
+            <button class="mini-plus" type="button" data-offense="partner">дулась +</button>
+          </div>
+          <div class="offense-item">
+            <span id="offense-me-name">Ты</span>
+            <b id="offense-me-count">0</b>
+            <button class="mini-plus" type="button" data-offense="me">дулся +</button>
+          </div>
+        </div>
+        <div class="nuts-line">
+          <div class="nuts-head">
+            <span>🥜 Орешки · <b id="nuts-month"></b></span>
+            <button class="link" id="nuts-stats" type="button">статистика</button>
+          </div>
+          <div class="nuts-grid">
+            <div class="nut-item">
+              <span id="nuts-me-name">Ты</span>
+              <b id="nuts-me">0</b>
+              <button class="mini-plus" type="button" data-nut="me" aria-label="Добавить орешек">+</button>
+            </div>
+            <div class="nut-item">
+              <span id="nuts-partner-name">Партнёр</span>
+              <b id="nuts-partner">0</b>
+              <button class="mini-plus" type="button" data-nut="partner" aria-label="Добавить орешек">+</button>
+            </div>
+          </div>
+        </div>
+      </article>
+
       <article class="card poop-card">
         <div class="card-top">
           <span class="eyebrow">💩 Счётчик</span>

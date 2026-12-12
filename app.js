@@ -334,6 +334,9 @@ function blankState() {
     memories: [],
     messages: [],
     jar: { goal: 0, goalUpdatedAt: 0, entries: [] },
+    quarrels: {},
+    offenses: { me: {}, partner: {} },
+    nuts: [],
     dates: [],
     plans: [],
     day: { date: '', compliment: 0 },
@@ -353,6 +356,28 @@ function normalizeEntities(list) {
       reactions: item.reactions && typeof item.reactions === 'object' ? item.reactions : {},
       photoUrl: typeof item.photoUrl === 'string' ? item.photoUrl : '',
       photo: Boolean(item.photo || item.photoUrl),
+    }));
+}
+
+function normalizeDeviceCounts(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const key of Object.keys(raw)) {
+    const value = Math.max(0, Number(raw[key]) || 0);
+    if (value) out[key] = value;
+  }
+  return out;
+}
+
+function normalizeNuts(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry) => entry && typeof entry === 'object' && entry.id)
+    .map((entry) => ({
+      id: String(entry.id).slice(0, 7),
+      me: Math.max(0, Number(entry.me) || 0),
+      partner: Math.max(0, Number(entry.partner) || 0),
+      updatedAt: Number(entry.updatedAt) || 0,
     }));
 }
 
@@ -427,6 +452,12 @@ function normalize(raw) {
     plans: normalizeEntities(raw.plans),
     messages: normalizeEntities(raw.messages),
     jar: normalizeJar(raw.jar),
+    quarrels: normalizeDeviceCounts(raw.quarrels),
+    offenses: {
+      me: normalizeDeviceCounts(raw.offenses && raw.offenses.me),
+      partner: normalizeDeviceCounts(raw.offenses && raw.offenses.partner),
+    },
+    nuts: normalizeNuts(raw.nuts),
     day: { ...base.day, ...(raw.day || {}) },
     sync: { ...base.sync, ...(raw.sync || {}) },
   };
@@ -717,6 +748,22 @@ function photoTag(memory, className) {
   return '';
 }
 
+function attachAudioRecovery(audio) {
+  if (!audio || audio.dataset.recovery) return;
+  audio.dataset.recovery = '1';
+  audio.addEventListener('error', async () => {
+    if (audio.dataset.recovered) return;
+    audio.dataset.recovered = '1';
+    try {
+      if (!audio.src) return;
+      const response = await fetch(audio.src, { cache: 'no-store' });
+      if (!response.ok) return;
+      const wav = await blobToWav(await response.blob());
+      audio.src = URL.createObjectURL(wav);
+    } catch (error) {}
+  });
+}
+
 async function hydrateAudio(root = document) {
   const audios = $$('audio[data-audio]', root).filter((node) => !node.dataset.loaded);
   for (const audio of audios) {
@@ -725,6 +772,7 @@ async function hydrateAudio(root = document) {
       audio.src = url.startsWith('data:') ? URL.createObjectURL(dataUrlToBlob(url)) : url;
       audio.dataset.loaded = '1';
     }
+    attachAudioRecovery(audio);
   }
 }
 
@@ -1423,6 +1471,97 @@ function renderCheckin() {
   }
 }
 
+function sumCountValues(map) {
+  return Object.values(map || {}).reduce((sum, value) => sum + (Number(value) || 0), 0);
+}
+
+function currentMonthKey() {
+  return iso().slice(0, 7);
+}
+
+function monthLabel(value) {
+  const [year, month] = String(value || '').split('-');
+  const date = new Date(Number(year), Number(month) - 1, 1);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+}
+
+function currentNutsEntry() {
+  const key = currentMonthKey();
+  return (state.nuts || []).find((entry) => entry && entry.id === key) || null;
+}
+
+function renderExtraStats() {
+  const quarrel = $('#quarrel-count');
+  if (!quarrel) return;
+  quarrel.textContent = numberFmt.format(sumCountValues(state.quarrels));
+  $('#offense-partner-name').textContent = state.partner || 'Партнёр';
+  $('#offense-me-name').textContent = state.me || 'Ты';
+  $('#offense-partner-count').textContent = numberFmt.format(sumCountValues(state.offenses && state.offenses.partner));
+  $('#offense-me-count').textContent = numberFmt.format(sumCountValues(state.offenses && state.offenses.me));
+  const nuts = currentNutsEntry();
+  $('#nuts-month').textContent = monthLabel(currentMonthKey());
+  $('#nuts-me-name').textContent = state.me || 'Ты';
+  $('#nuts-partner-name').textContent = state.partner || 'Партнёр';
+  $('#nuts-me').textContent = numberFmt.format(nuts ? nuts.me : 0);
+  $('#nuts-partner').textContent = numberFmt.format(nuts ? nuts.partner : 0);
+}
+
+function addQuarrel() {
+  if (!state.quarrels) state.quarrels = {};
+  state.quarrels[state.deviceId] = (Number(state.quarrels[state.deviceId]) || 0) + 1;
+  save();
+  renderExtraStats();
+  playSound('pop');
+}
+
+function addOffense(person) {
+  if (person !== 'me' && person !== 'partner') return;
+  if (!state.offenses) state.offenses = { me: {}, partner: {} };
+  if (!state.offenses[person]) state.offenses[person] = {};
+  state.offenses[person][state.deviceId] = (Number(state.offenses[person][state.deviceId]) || 0) + 1;
+  save();
+  renderExtraStats();
+  playSound('pop');
+}
+
+function addNut(person) {
+  if (person !== 'me' && person !== 'partner') return;
+  const key = currentMonthKey();
+  let entry = (state.nuts || []).find((item) => item && item.id === key);
+  if (!entry) {
+    entry = { id: key, me: 0, partner: 0, updatedAt: Date.now() };
+    state.nuts.push(entry);
+  }
+  entry[person] = (Number(entry[person]) || 0) + 1;
+  entry.updatedAt = Date.now();
+  save();
+  renderExtraStats();
+  playSound('pop');
+}
+
+function openNutsStats() {
+  const entries = (state.nuts || []).slice().sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  const totalMe = entries.reduce((sum, entry) => sum + (Number(entry.me) || 0), 0);
+  const totalPartner = entries.reduce((sum, entry) => sum + (Number(entry.partner) || 0), 0);
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>🥜 Статистика орешков</h2>',
+    '<p class="sheet-sub">Каждый месяц начинается с нуля, а прошлые месяцы остаются здесь.</p>',
+    '<div class="nuts-stats-total"><span>', esc(state.me || 'Ты'), ': <b>', numberFmt.format(totalMe), '</b></span><span>', esc(state.partner || 'Партнёр'), ': <b>', numberFmt.format(totalPartner), '</b></span></div>',
+    '<div class="nuts-stats-list">',
+    entries.length
+      ? entries.map((entry) => j(
+          '<div class="nuts-stat-row"><b>', esc(monthLabel(entry.id)), '</b><span>', esc(state.me || 'Ты'), ' — ', numberFmt.format(Number(entry.me) || 0), '</span><span>', esc(state.partner || 'Партнёр'), ' — ', numberFmt.format(Number(entry.partner) || 0), '</span></div>'
+        )).join('')
+      : '<p class="jar-empty">Пока нет орешков. Начните в этом месяце.</p>',
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+}
+
 function renderHome() {
   $('#hello').textContent = greeting();
   const todayText = weekdayFmt.format(new Date());
@@ -1442,6 +1581,7 @@ function renderHome() {
     const node = $('[data-count="' + key + '"]');
     if (node) node.textContent = numberFmt.format(counterTotal(key));
   }
+  renderExtraStats();
 
   $('#compliment-text').textContent = currentCompliment();
   renderFlashback();
@@ -2285,6 +2425,7 @@ function renderChat(forceScroll) {
   }).join('');
   hydratePhotos(list);
   hydrateAudio(list);
+  list.querySelectorAll('audio').forEach(attachAudioRecovery);
   renderChatBadge();
   renderPending();
   renderReplyBar();
@@ -2403,7 +2544,7 @@ async function uploadChatVoice(message, dataUrl) {
   if (!state.sync.enabled) return '';
   const folder = await roomFolder();
   const mime = message.audioMime || 'audio/webm';
-  const ext = mime.includes('mp4') ? 'm4a' : 'webm';
+  const ext = mime.includes('wav') ? 'wav' : mime.includes('mp4') ? 'm4a' : 'webm';
   const path = folder + '/' + message.id + '.' + ext;
   const response = await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
     method: 'POST',
@@ -2421,9 +2562,63 @@ async function uploadChatVoice(message, dataUrl) {
   return url;
 }
 
+function writeWavString(view, offset, text) {
+  for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
+}
+
+async function blobToWav(blob) {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) throw new Error('no audio context');
+  const ctx = new Ctx();
+  try {
+    const buffer = await ctx.decodeAudioData((await blob.arrayBuffer()).slice(0));
+    const rate = 22050;
+    const length = Math.max(1, Math.floor(buffer.duration * rate));
+    const samples = new Float32Array(length);
+    const source = buffer.getChannelData(0);
+    const ratio = buffer.sampleRate / rate;
+    for (let i = 0; i < length; i += 1) {
+      const pos = i * ratio;
+      const index = Math.floor(pos);
+      const frac = pos - index;
+      samples[i] = (source[index] || 0) * (1 - frac) + (source[index + 1] || 0) * frac;
+    }
+    const wav = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(wav);
+    writeWavString(view, 0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeWavString(view, 8, 'WAVE');
+    writeWavString(view, 12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeWavString(view, 36, 'data');
+    view.setUint32(40, samples.length * 2, true);
+    let offset = 44;
+    for (let i = 0; i < samples.length; i += 1) {
+      const value = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, value < 0 ? value * 0x8000 : value * 0x7fff, true);
+      offset += 2;
+    }
+    return new Blob([wav], { type: 'audio/wav' });
+  } finally {
+    ctx.close().catch(() => {});
+  }
+}
+
 async function sendVoiceBlob(blob, duration, mime) {
+  let output = blob;
+  let outputMime = mime || blob.type || 'audio/webm';
+  try {
+    output = await blobToWav(blob);
+    outputMime = 'audio/wav';
+  } catch (error) {}
   const id = uid();
-  const dataUrl = await blobToDataUrl(blob);
+  const dataUrl = await blobToDataUrl(output);
   await putPhoto(id, dataUrl);
   if (!Array.isArray(state.messages)) state.messages = [];
   const message = {
@@ -2431,7 +2626,7 @@ async function sendVoiceBlob(blob, duration, mime) {
     type: 'voice',
     audio: true,
     audioUrl: '',
-    audioMime: mime || 'audio/webm',
+    audioMime: outputMime,
     text: '',
     duration: Math.max(1, Math.round(duration)),
     replyTo: chatReplyTo || '',
@@ -3620,6 +3815,12 @@ function payloadOf(source) {
     dates: (source.dates || []).map((item) => ({ ...item })),
     plans: (source.plans || []).map((item) => ({ ...item })),
     messages: (source.messages || []).map((item) => ({ ...item })),
+    quarrels: source.quarrels || {},
+    offenses: {
+      me: (source.offenses && source.offenses.me) || {},
+      partner: (source.offenses && source.offenses.partner) || {},
+    },
+    nuts: (source.nuts || []).map((item) => ({ ...item })),
     jar: {
       goal: Number(source.jar && source.jar.goal) || 0,
       goalUpdatedAt: Number(source.jar && source.jar.goalUpdatedAt) || 0,
@@ -3672,6 +3873,12 @@ function fromPayload(payload) {
     plans: normalizeEntities(payload.plans),
     messages: normalizeEntities(payload.messages),
     jar: normalizeJar(payload.jar),
+    quarrels: normalizeDeviceCounts(payload.quarrels),
+    offenses: {
+      me: normalizeDeviceCounts(payload.offenses && payload.offenses.me),
+      partner: normalizeDeviceCounts(payload.offenses && payload.offenses.partner),
+    },
+    nuts: normalizeNuts(payload.nuts),
   };
 }
 
@@ -3697,6 +3904,16 @@ function mergePoops(localPoops, remotePoops) {
       if (!prev || startedAt > prev.startedAt || (startedAt === prev.startedAt && count > prev.count)) {
         out[device] = { count, startedAt };
       }
+    }
+  }
+  return out;
+}
+
+function mergeDeviceCounts(localCounts, remoteCounts) {
+  const out = {};
+  for (const source of [localCounts || {}, remoteCounts || {}]) {
+    for (const key of Object.keys(source)) {
+      out[key] = Math.max(Number(out[key]) || 0, Number(source[key]) || 0);
     }
   }
   return out;
@@ -3773,6 +3990,12 @@ function mergeStates(local, remote) {
     plans: mergeEntities(local.plans, remote.plans),
     messages: mergeChatMessages(local.messages, remote.messages),
     jar: mergeJar(local.jar, remote.jar),
+    quarrels: mergeDeviceCounts(local.quarrels, remote.quarrels),
+    offenses: {
+      me: mergeDeviceCounts(local.offenses && local.offenses.me, remote.offenses && remote.offenses.me),
+      partner: mergeDeviceCounts(local.offenses && local.offenses.partner, remote.offenses && remote.offenses.partner),
+    },
+    nuts: mergeEntities(local.nuts, remote.nuts),
   };
 }
 
@@ -3791,6 +4014,9 @@ function applyMerged(merged) {
   state.plans = merged.plans;
   state.messages = merged.messages || [];
   state.jar = merged.jar || { goal: 0, goalUpdatedAt: 0, entries: [] };
+  state.quarrels = merged.quarrels || {};
+  state.offenses = merged.offenses || { me: {}, partner: {} };
+  state.nuts = merged.nuts || [];
   saveQuiet();
   renderAll();
   applyingRemote = false;
@@ -4342,6 +4568,21 @@ function wire() {
     const button = event.target.closest('[data-counter]');
     if (button) bumpCounter(button.dataset.counter, button);
   });
+
+  on('#quarrel-add', 'click', addQuarrel);
+  on('#nuts-stats', 'click', openNutsStats);
+  const extraStats = $('.extra-stats');
+  if (extraStats) {
+    extraStats.addEventListener('click', (event) => {
+      const offense = event.target.closest('[data-offense]');
+      if (offense) {
+        addOffense(offense.dataset.offense);
+        return;
+      }
+      const nut = event.target.closest('[data-nut]');
+      if (nut) addNut(nut.dataset.nut);
+    });
+  }
 
   $('#compliment-next').addEventListener('click', nextCompliment);
 
