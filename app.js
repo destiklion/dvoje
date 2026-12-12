@@ -911,6 +911,13 @@ async function uploadPendingPhotos() {
       }
     } catch (error) {}
   }
+  for (const place of state.places || []) {
+    if (!place || place.deleted || !place.photo || place.photoUrl) continue;
+    try {
+      const url = await uploadPhoto(place);
+      if (url) changed = true;
+    } catch (error) {}
+  }
   for (const message of state.messages || []) {
     if (!message || message.deleted) continue;
     if (message.type === 'video' && message.videoEnc === false && !message.videoUrl) {
@@ -1866,14 +1873,18 @@ function openPlacesMap() {
   const wrap = document.createElement('div');
   wrap.innerHTML = j(
     '<h2>Карта мест</h2>',
-    '<p class="sheet-sub">Отметьте, где вы были, и куда хотите попасть.</p>',
+    '<p class="sheet-sub">Где были и куда хотите — с фото и воспоминаниями.</p>',
+    '<div class="places-search"><input id="place-search" placeholder="Найти город или место" autocomplete="off"><button type="button" id="place-search-btn">Найти</button></div>',
+    '<div class="places-search-results" id="place-search-results"></div>',
     '<div class="places-map" id="places-map"></div>',
-    '<p class="places-note" id="places-pick-note">Нажмите на карту, чтобы выбрать точку.</p>',
+    '<p class="places-note" id="places-pick-note">Нажмите на карту, чтобы выбрать точку, или найдите место.</p>',
     '<div class="places-form">',
     '<input class="wide" id="place-title" maxlength="80" placeholder="Название места">',
     '<select id="place-kind"><option value="been">Были</option><option value="wish">Хочу побывать</option></select>',
     '<select id="place-memory"><option value="">Без воспоминания</option>', (state.memories || []).filter((m) => !m.deleted).map((m) => '<option value="' + esc(m.id) + '">' + esc(m.title) + '</option>').join(''), '</select>',
     '<input id="place-note" class="wide" maxlength="160" placeholder="Заметка (необязательно)">',
+    '<input id="place-photo-input" type="file" accept="image/*" hidden>',
+    '<div class="wide place-photo-line"><button class="photo-pick small" type="button" id="place-photo-btn">📷 Добавить фото места</button><div id="place-photo-preview"></div></div>',
     '<button class="btn btn-primary wide" id="place-add" type="button">Добавить место</button>',
     '</div>',
     '<div class="places-list" id="places-list"></div>',
@@ -1886,27 +1897,96 @@ function openPlacesMap() {
     maxZoom: 19,
     attribution: '© OpenStreetMap',
   }).addTo(map);
-  let marker = null;
+  const cluster = typeof L.markerClusterGroup === 'function'
+    ? L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 })
+    : null;
+  if (cluster) map.addLayer(cluster);
+  let tempMarker = null;
   let picked = null;
+  let editingId = '';
+  let placePhotoData = null;
+  let placeKeepPhoto = false;
+  const pins = [];
+
+  function showPhotoPreview() {
+    const holder = wrap.querySelector('#place-photo-preview');
+    if (placePhotoData) {
+      holder.innerHTML = '<img src="' + placePhotoData + '" alt="Фото места">';
+      return;
+    }
+    const place = editingId ? (state.places || []).find((item) => item.id === editingId) : null;
+    holder.innerHTML = place && (place.photo || place.photoUrl) ? photoTag(place, '', false) : '';
+    hydratePhotos(holder);
+  }
 
   function drawPlaces() {
-    if (marker) {
-      map.removeLayer(marker);
-      marker = null;
+    if (tempMarker) {
+      map.removeLayer(tempMarker);
+      tempMarker = null;
     }
+    for (const pin of pins) {
+      if (cluster) cluster.removeLayer(pin);
+      else map.removeLayer(pin);
+    }
+    pins.length = 0;
     for (const place of state.places || []) {
       if (!place || place.deleted) continue;
       const color = place.kind === 'wish' ? '#7c4de0' : '#d9435f';
       const pin = L.circleMarker([Number(place.lat), Number(place.lng)], {
-        radius: 8,
+        radius: 9,
         color: '#fff',
         weight: 3,
         fillColor: color,
         fillOpacity: 1,
-      }).addTo(map);
+      });
       const memory = memoryTitleById(place.memoryId);
-      pin.bindPopup('<b>' + esc(place.title) + '</b><br>' + esc(placeKindLabel(place.kind)) + (memory ? '<br>🎞 ' + esc(memory) : '') + (place.note ? '<br>' + esc(place.note) : ''));
+      const memoryObj = (state.memories || []).find((item) => item.id === place.memoryId);
+      const photo = (place.photo || place.photoUrl) ? photoTag(place, 'place-popup-photo', false) : (memoryObj ? coverTag(memoryObj, 'place-popup-photo') : '');
+      pin.bindPopup(
+        photo + '<b>' + esc(place.title) + '</b><br>' + esc(placeKindLabel(place.kind)) +
+        (memory ? '<br>🎞 ' + esc(memory) : '') +
+        (place.note ? '<br>' + esc(place.note) : '')
+      );
+      pin.on('popupopen', () => hydratePhotos(map.getContainer()));
+      if (cluster) cluster.addLayer(pin);
+      else pin.addTo(map);
+      pins.push(pin);
     }
+  }
+
+  function resetForm() {
+    editingId = '';
+    picked = null;
+    placePhotoData = null;
+    placeKeepPhoto = false;
+    wrap.querySelector('#place-title').value = '';
+    wrap.querySelector('#place-kind').value = 'been';
+    wrap.querySelector('#place-memory').value = '';
+    wrap.querySelector('#place-note').value = '';
+    wrap.querySelector('#place-add').textContent = 'Добавить место';
+    wrap.querySelector('#places-pick-note').textContent = 'Нажмите на карту, чтобы выбрать точку, или найдите место.';
+    showPhotoPreview();
+  }
+
+  function startEdit(place) {
+    editingId = place.id;
+    picked = { lat: Number(place.lat), lng: Number(place.lng) };
+    placePhotoData = null;
+    placeKeepPhoto = Boolean(place.photo || place.photoUrl);
+    wrap.querySelector('#place-title').value = place.title || '';
+    wrap.querySelector('#place-kind').value = place.kind === 'wish' ? 'wish' : 'been';
+    wrap.querySelector('#place-memory').value = place.memoryId || '';
+    wrap.querySelector('#place-note').value = place.note || '';
+    wrap.querySelector('#place-add').textContent = 'Сохранить место';
+    wrap.querySelector('#places-pick-note').textContent = 'Редактирование: ' + place.title;
+    map.setView([picked.lat, picked.lng], Math.max(map.getZoom(), 12));
+    showPhotoPreview();
+  }
+
+  function setPicked(lat, lng) {
+    picked = { lat, lng };
+    if (tempMarker) map.removeLayer(tempMarker);
+    tempMarker = L.circleMarker([lat, lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#d9435f', fillOpacity: 1 }).addTo(map);
   }
 
   function renderPlacesList() {
@@ -1914,10 +1994,16 @@ function openPlacesMap() {
     const places = (state.places || []).filter((place) => place && !place.deleted).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
     list.innerHTML = places.length
       ? places.map((place) => j(
-          '<div class="place-row"><span><b>', esc(place.title), '</b><small>', esc(placeKindLabel(place.kind)), memoryTitleById(place.memoryId) ? ' · 🎞 ' + esc(memoryTitleById(place.memoryId)) : '', '</small></span>',
+          '<div class="place-row"><button class="place-main" type="button" data-place-edit="', esc(place.id), '"><span><b>', esc(place.title), '</b><small>', esc(placeKindLabel(place.kind)), memoryTitleById(place.memoryId) ? ' · 🎞 ' + esc(memoryTitleById(place.memoryId)) : '', '</small></span></button>',
           '<button type="button" data-place-delete="', esc(place.id), '" aria-label="Удалить">×</button></div>'
         )).join('')
       : '<p class="jar-empty">Пока нет мест. Нажмите на карту и добавьте первое.</p>';
+    list.querySelectorAll('[data-place-edit]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const place = state.places.find((item) => item.id === button.dataset.placeEdit);
+        if (place) startEdit(place);
+      });
+    });
     list.querySelectorAll('[data-place-delete]').forEach((button) => {
       button.addEventListener('click', () => {
         const place = state.places.find((item) => item.id === button.dataset.placeDelete);
@@ -1932,45 +2018,106 @@ function openPlacesMap() {
   }
 
   map.on('click', (event) => {
-    picked = { lat: event.latlng.lat, lng: event.latlng.lng };
-    if (marker) map.removeLayer(marker);
-    marker = L.circleMarker([picked.lat, picked.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#d9435f', fillOpacity: 1 }).addTo(map);
+    setPicked(event.latlng.lat, event.latlng.lng);
     wrap.querySelector('#places-pick-note').textContent = 'Точка выбрана: ' + picked.lat.toFixed(4) + ', ' + picked.lng.toFixed(4);
   });
 
-  wrap.querySelector('#place-add').addEventListener('click', () => {
+  wrap.querySelector('#place-photo-btn').addEventListener('click', () => wrap.querySelector('#place-photo-input').click());
+  wrap.querySelector('#place-photo-input').addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      placePhotoData = await compressImage(file, 1400, 0.82);
+      showPhotoPreview();
+    } catch (error) {}
+  });
+
+  const search = async () => {
+    const query = wrap.querySelector('#place-search').value.trim();
+    const results = wrap.querySelector('#place-search-results');
+    if (!query) return;
+    results.innerHTML = '<span class="micro">Ищем…</span>';
+    try {
+      const response = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&accept-language=ru&q=' + encodeURIComponent(query));
+      const list = await response.json();
+      results.innerHTML = Array.isArray(list) && list.length
+        ? list.map((item) => '<button type="button" data-search-result="' + esc(item.lat) + '|' + esc(item.lon) + '|' + esc(item.display_name || '') + '">' + esc(item.display_name || '') + '</button>').join('')
+        : '<span class="micro">Ничего не нашлось</span>';
+      results.querySelectorAll('[data-search-result]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const [lat, lng, name] = button.dataset.searchResult.split('|');
+          setPicked(Number(lat), Number(lng));
+          wrap.querySelector('#place-title').value = name.split(',')[0].slice(0, 80);
+          wrap.querySelector('#places-pick-note').textContent = 'Найдено: ' + name;
+          map.setView([Number(lat), Number(lng)], 13);
+          results.innerHTML = '';
+        });
+      });
+    } catch (error) {
+      results.innerHTML = '<span class="micro">Поиск недоступен</span>';
+    }
+  };
+  wrap.querySelector('#place-search-btn').addEventListener('click', search);
+  wrap.querySelector('#place-search').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      search();
+    }
+  });
+
+  wrap.querySelector('#place-add').addEventListener('click', async () => {
     const title = wrap.querySelector('#place-title').value.trim();
     if (!title) {
       toast('Введите название');
       return;
     }
     if (!picked) {
-      toast('Нажмите на карту, чтобы выбрать точку');
+      toast('Выберите точку на карте');
       return;
     }
-    state.places.push({
-      id: uid(),
-      title: title.slice(0, 80),
-      kind: wrap.querySelector('#place-kind').value === 'wish' ? 'wish' : 'been',
-      memoryId: wrap.querySelector('#place-memory').value || '',
-      note: wrap.querySelector('#place-note').value.trim().slice(0, 160),
-      lat: picked.lat,
-      lng: picked.lng,
+    const id = editingId || uid();
+    const existing = editingId ? state.places.find((item) => item.id === editingId) : null;
+    const place = existing || {
+      id,
+      title: '',
+      kind: 'been',
+      memoryId: '',
+      note: '',
+      lat: 0,
+      lng: 0,
       createdAt: Date.now(),
       updatedAt: Date.now(),
-    });
+    };
+    place.title = title.slice(0, 80);
+    place.kind = wrap.querySelector('#place-kind').value === 'wish' ? 'wish' : 'been';
+    place.memoryId = wrap.querySelector('#place-memory').value || '';
+    place.note = wrap.querySelector('#place-note').value.trim().slice(0, 160);
+    place.lat = picked.lat;
+    place.lng = picked.lng;
+    place.updatedAt = Date.now();
+    if (placePhotoData) {
+      await putPhoto(id, placePhotoData);
+      place.photo = true;
+      place.photoUrl = '';
+      place.photoEnc = false;
+      place.thumbUrl = '';
+    }
+    if (!existing) state.places.push(place);
     save();
     playSound('success');
+    if (place.photo && !place.photoUrl && state.sync.enabled) {
+      try { await uploadPhoto(place); saveQuiet(); } catch (error) {}
+    }
     drawPlaces();
     renderPlacesList();
-    picked = null;
-    wrap.querySelector('#place-title').value = '';
-    wrap.querySelector('#place-note').value = '';
-    wrap.querySelector('#places-pick-note').textContent = 'Место добавлено. Нажмите на карту для следующего.';
+    resetForm();
+    toast(existing ? 'Место обновлено' : 'Место добавлено');
   });
 
   drawPlaces();
   renderPlacesList();
+  showPhotoPreview();
   setTimeout(() => map.invalidateSize(), 200);
 }
 

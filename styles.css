@@ -2326,3 +2326,15 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 .month-day b { display: block; font-size: 10px; color: var(--ink); text-align: center; margin-bottom: 2px; }
 .month-event { display: block; font-size: 8px; line-height: 1.15; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .month-day.empty { background: transparent; }
+
+.places-search { display: flex; gap: 8px; margin: 8px 0; }
+.places-search input { flex: 1; min-width: 0; }
+.places-search button { padding: 0 14px; border-radius: 12px; background: var(--accent); color: #fff; }
+.places-search-results { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; margin-bottom: 6px; }
+.places-search-results button { text-align: left; font-size: 11px; padding: 6px 8px; border-radius: 8px; background: var(--field); color: var(--ink); }
+.place-photo-line { display: flex; align-items: center; gap: 8px; }
+#place-photo-preview img { width: 54px; height: 54px; border-radius: 8px; object-fit: cover; }
+.place-popup-photo { width: 100%; max-height: 140px; object-fit: cover; border-radius: 8px; margin-bottom: 5px; display: block; }
+.place-main { flex: 1; text-align: left; color: var(--ink); }
+.place-main b { display: block; font-size: 13px; }
+.place-main small { color: var(--muted); font-size: 10px; }
