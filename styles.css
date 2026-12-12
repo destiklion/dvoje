@@ -2218,3 +2218,6 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 .counter-buttons { display: flex; gap: 4px; grid-column: 2; grid-row: 1; }
 .nuts-total { display: flex; align-items: center; gap: 8px; margin-top: 8px; background: var(--field); border-radius: 14px; padding: 8px 10px; }
 .nuts-total b { flex: 1; font-size: 22px; color: var(--accent); }
+
+.chat-presence { font-size: 11px; color: var(--muted); margin: -2px 0 6px; }
+.chat-presence[hidden] { display: none; }

@@ -189,7 +189,7 @@
       <article class="card poop-card">
         <div class="card-top">
           <span class="eyebrow">💩 Счётчик</span>
-          <span class="hint">за последние 24 часа</span>
+          <span class="hint">за последние 24 часа · <button class="link" id="poop-refresh" type="button">обновить</button></span>
         </div>
         <div class="poop-grid">
           <div class="poop-person">
@@ -289,6 +289,7 @@
         <button class="link" id="chat-theme-btn" type="button">🎨 тема</button>
       </div>
       <p class="view-sub">Только вы двое. Сообщения шифруются в облаке.</p>
+      <p class="chat-presence" id="chat-presence" hidden></p>
       <span class="chat-pending" id="chat-pending" hidden></span>
       <div class="chat-list" id="chat-list"></div>
       <div class="chat-reply-bar" id="chat-reply-bar" hidden>
@@ -427,6 +428,7 @@
             <button class="btn btn-soft small" id="share-btn" type="button">Поделиться профилем</button>
             <button class="btn btn-soft small" id="pdf-btn" type="button">Книга в PDF</button>
             <button class="btn btn-soft small" id="update-btn" type="button">Обновить приложение</button>
+            <p class="micro" id="app-version"></p>
           </div>
           <input type="file" id="import-file" accept="application/json,.json" hidden>
           <p class="micro">Профиль — только имена и дата начала. Воспоминания и фото не отправляются.</p>

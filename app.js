@@ -1,5 +1,5 @@
 const STORE = 'dvoje.v1';
-const APP_VERSION = '2026.12.10';
+const APP_VERSION = '2026.12.12';
 const VAPID_PUBLIC_KEY = 'BKG0UDeR4GWKFrMBN8HNb_w41up7RF8GP1M_4UDbTdXEu2WEFVcLTAzPqtPYg9iUFC1c-8R2lHFES1s69d5df_4';
 const PUSH_FLAG = 'dvoje.push';
 
@@ -337,6 +337,7 @@ function blankState() {
     quarrels: {},
     offenses: { me: {}, partner: {} },
     nuts: [],
+    lastSeen: {},
     dates: [],
     plans: [],
     day: { date: '', compliment: 0 },
@@ -365,6 +366,16 @@ function normalizeDeviceCounts(raw) {
   for (const key of Object.keys(raw)) {
     const value = Math.max(0, Number(raw[key]) || 0);
     if (value) out[key] = value;
+  }
+  return out;
+}
+
+function normalizeTimestamps(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const key of Object.keys(raw)) {
+    const value = Number(raw[key]) || 0;
+    if (value > 0) out[key] = value;
   }
   return out;
 }
@@ -457,6 +468,7 @@ function normalize(raw) {
       partner: normalizeDeviceCounts(raw.offenses && raw.offenses.partner),
     },
     nuts: normalizeNuts(raw.nuts),
+    lastSeen: normalizeTimestamps(raw.lastSeen),
     day: { ...base.day, ...(raw.day || {}) },
     sync: { ...base.sync, ...(raw.sync || {}) },
   };
@@ -2028,6 +2040,8 @@ function renderUs() {
         : 'Включён: код спросят при следующем запуске.')
       : 'Выключен. Можно поставить код на вход.';
   }
+  const versionNode = $('#app-version');
+  if (versionNode) versionNode.textContent = 'Версия ' + APP_VERSION;
   renderSummary();
   renderSync();
   renderWishes();
@@ -2254,6 +2268,56 @@ function renderStickerPanel() {
   });
 }
 
+let presenceTimer = null;
+
+function relativeSeen(ms) {
+  const minutes = Math.max(0, Math.floor(ms / 60000));
+  if (minutes < 1) return 'только что';
+  if (minutes < 60) return plural(minutes, ['минуту', 'минуты', 'минут']);
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return plural(hours, ['час', 'часа', 'часов']);
+  return plural(Math.floor(hours / 24), ['день', 'дня', 'дней']);
+}
+
+function renderChatPresence() {
+  const node = $('#chat-presence');
+  if (!node) return;
+  const entries = Object.entries(state.lastSeen || {})
+    .filter(([device, timestamp]) => device !== state.deviceId && Number(timestamp) > 0)
+    .map(([, timestamp]) => Number(timestamp));
+  if (!entries.length) {
+    node.hidden = true;
+    return;
+  }
+  const latest = Math.max(...entries);
+  const diff = Date.now() - latest;
+  const name = otherName() || 'Партнёр';
+  node.hidden = false;
+  node.textContent = diff < 180000
+    ? name + ' в сети'
+    : name + ' был(а) в сети ' + relativeSeen(diff) + ' назад';
+}
+
+function touchPresence() {
+  if (!state.sync || !state.sync.enabled || !navigator.onLine) return;
+  const now = Date.now();
+  if (now - (Number(state.lastSeen && state.lastSeen[state.deviceId]) || 0) < 90000) return;
+  if (!state.lastSeen) state.lastSeen = {};
+  state.lastSeen[state.deviceId] = now;
+  saveQuiet();
+  dirty = true;
+  scheduleSync(300);
+}
+
+function startPresence() {
+  touchPresence();
+  clearInterval(presenceTimer);
+  presenceTimer = setInterval(() => {
+    renderChatPresence();
+    if (document.visibilityState === 'visible') touchPresence();
+  }, 30000);
+}
+
 function renderChatBadge() {
   const badge = $('#chat-badge');
   if (!badge) return;
@@ -2357,6 +2421,7 @@ function renderChat(forceScroll) {
   const list = $('#chat-list');
   if (!list) return;
   applyChatTheme();
+  renderChatPresence();
   const messages = (state.messages || [])
     .filter((message) => message && !message.deleted && (message.text || ['photo', 'sticker', 'voice'].includes(message.type)))
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
@@ -3851,6 +3916,7 @@ function payloadOf(source) {
       partner: (source.offenses && source.offenses.partner) || {},
     },
     nuts: (source.nuts || []).map((item) => ({ id: item.id, count: Number(item.count) || (Number(item.me) || 0) + (Number(item.partner) || 0), updatedAt: Number(item.updatedAt) || 0 })),
+    lastSeen: source.lastSeen || {},
     jar: {
       goal: Number(source.jar && source.jar.goal) || 0,
       goalUpdatedAt: Number(source.jar && source.jar.goalUpdatedAt) || 0,
@@ -3909,6 +3975,7 @@ function fromPayload(payload) {
       partner: normalizeDeviceCounts(payload.offenses && payload.offenses.partner),
     },
     nuts: normalizeNuts(payload.nuts),
+    lastSeen: normalizeTimestamps(payload.lastSeen),
   };
 }
 
@@ -4026,6 +4093,7 @@ function mergeStates(local, remote) {
       partner: mergeDeviceCounts(local.offenses && local.offenses.partner, remote.offenses && remote.offenses.partner),
     },
     nuts: mergeEntities(local.nuts, remote.nuts),
+    lastSeen: mergeDeviceCounts(local.lastSeen, remote.lastSeen),
   };
 }
 
@@ -4047,6 +4115,7 @@ function applyMerged(merged) {
   state.quarrels = merged.quarrels || {};
   state.offenses = merged.offenses || { me: {}, partner: {} };
   state.nuts = merged.nuts || [];
+  state.lastSeen = merged.lastSeen || {};
   saveQuiet();
   renderAll();
   applyingRemote = false;
@@ -4386,6 +4455,7 @@ function openSyncSetup(prefill) {
     realtimeStart();
     save();
     setTimeout(() => syncPushRegistration(), 900);
+    startPresence();
     closeSheet();
     setSyncStatus('syncing');
     toast('Подключаемся к облаку…');
@@ -4496,6 +4566,7 @@ function handleSyncHash() {
       realtimeStart();
       save();
       setTimeout(() => syncPushRegistration(), 900);
+      startPresence();
       closeSheet();
       toast('Подключаемся к общей комнате…');
       syncNow('invite');
@@ -4513,6 +4584,8 @@ window.addEventListener('online', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.sync.enabled) {
+    touchPresence();
+    renderChatPresence();
     if (!realtimeSocket || realtimeSocket.readyState > 1) realtimeStart();
     syncNow('focus');
   }
@@ -4599,24 +4672,25 @@ function wire() {
     if (button) bumpCounter(button.dataset.counter, button);
   });
 
+  on('#poop-refresh', 'click', async () => {
+    if (!state.sync.enabled) {
+      toast('Синхронизация выключена');
+      return;
+    }
+    toast('Обновляем счётчик…');
+    await syncNow('poop');
+    renderPoop();
+  });
   on('#nuts-stats', 'click', openNutsStats);
-  const extraStats = $('.extra-stats');
-  if (extraStats) {
-    extraStats.addEventListener('click', (event) => {
-      const quarrel = event.target.closest('[data-quarrel]');
-      if (quarrel) {
-        adjustQuarrel(Number(quarrel.dataset.quarrel) || 0);
-        return;
-      }
-      const offense = event.target.closest('[data-offense]');
-      if (offense) {
-        adjustOffense(offense.dataset.offense, Number(offense.dataset.delta) || 0);
-        return;
-      }
-      const nut = event.target.closest('[data-nut]');
-      if (nut) adjustNut(Number(nut.dataset.nut) || 0);
-    });
-  }
+  $$('[data-quarrel]').forEach((button) => {
+    button.addEventListener('click', () => adjustQuarrel(Number(button.dataset.quarrel) || 0));
+  });
+  $$('[data-offense]').forEach((button) => {
+    button.addEventListener('click', () => adjustOffense(button.dataset.offense, Number(button.dataset.delta) || 0));
+  });
+  $$('[data-nut]').forEach((button) => {
+    button.addEventListener('click', () => adjustNut(Number(button.dataset.nut) || 0));
+  });
 
   $('#compliment-next').addEventListener('click', nextCompliment);
 
@@ -4936,6 +5010,7 @@ startSyncPolling();
 if (state.sync.enabled) {
   realtimeStart();
   setTimeout(() => syncNow('boot'), 600);
+  startPresence();
 }
 setTimeout(() => syncPushRegistration(), 1500);
 
