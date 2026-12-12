@@ -42,6 +42,17 @@
   </div>
 </section>
 
+<section id="onboarding" class="onboarding" hidden>
+  <div class="onboarding-card">
+    <div class="onboarding-emoji" id="onb-emoji" aria-hidden="true">❤️</div>
+    <h1 class="onboarding-title" id="onb-title">Только вы двое</h1>
+    <p class="onboarding-text" id="onb-text">Дни вместе, воспоминания, даты и сообщения — в одном тихом месте.</p>
+    <div class="onboarding-dots" id="onb-dots"></div>
+    <button class="btn btn-primary" id="onb-next" type="button">Далее</button>
+    <button class="link onboarding-skip" id="onb-skip" type="button">Пропустить</button>
+  </div>
+</section>
+
 <section id="welcome" class="welcome" hidden>
   <div class="welcome-card">
     <div class="brand brand-lg"><span class="brand-dot" aria-hidden="true">♥</span> Двое</div>
@@ -276,6 +287,8 @@
         <button class="filter-chip" id="filter-fav" type="button">★ Избранное</button>
         <select id="filter-mood" aria-label="Настроение"><option value="">Настроение</option></select>
         <select id="filter-album" aria-label="Альбом"><option value="">Альбом</option></select>
+        <select id="filter-tag" aria-label="Тег"><option value="">Тег</option></select>
+        <button class="filter-chip" id="albums-btn" type="button">Альбомы</button>
         <input id="filter-month" type="month" aria-label="Месяц">
         <button class="filter-chip" id="filter-clear" type="button">Сбросить</button>
       </div>

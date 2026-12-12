@@ -486,6 +486,7 @@ function normalize(raw) {
       ...item,
       gallery: normalizeGallery(item.gallery),
       photoCaption: String(item.photoCaption || '').slice(0, 120),
+      tags: Array.isArray(item.tags) ? item.tags.map((tag) => String(tag).slice(0, 24)).filter(Boolean).slice(0, 8) : [],
     })),
     dates: normalizeEntities(raw.dates),
     plans: normalizeEntities(raw.plans),
@@ -867,6 +868,19 @@ async function uploadPhoto(memory) {
   memory.photoUrl = syncBase() + '/storage/v1/object/public/memories/' + path;
   memory.thumbUrl = syncBase() + '/storage/v1/object/public/memories/' + thumbPath;
   return memory.photoUrl;
+}
+
+async function removeRemoteMediaItem(item) {
+  if (!item || !item.url || !state.sync.enabled) return;
+  try {
+    const marker = '/storage/v1/object/public/memories/';
+    const path = String(item.url).split(marker)[1];
+    if (!path) return;
+    await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
+      method: 'DELETE',
+      headers: syncHeaders(),
+    });
+  } catch (error) {}
 }
 
 async function removeRemotePhoto(memory) {
@@ -2024,6 +2038,7 @@ function openPlacesMap() {
         if (!place) return;
         place.deleted = true;
         place.updatedAt = Date.now();
+        removeRemotePhoto(place).catch(() => {});
         save();
         drawPlaces();
         renderPlacesList();
@@ -2474,7 +2489,7 @@ function miniMemoryMarkup(memory) {
 }
 
 let feedQuery = '';
-let feedFilters = { favorite: false, mood: '', album: '', month: '' };
+let feedFilters = { favorite: false, mood: '', album: '', tag: '', month: '' };
 
 function memoryPlaceTitles(memory) {
   return (state.places || [])
@@ -2487,9 +2502,10 @@ function memoryMatchesFilters(memory) {
   if (feedFilters.favorite && !memory.favorite) return false;
   if (feedFilters.mood && memory.mood !== feedFilters.mood) return false;
   if (feedFilters.album && memory.album !== feedFilters.album) return false;
+  if (feedFilters.tag && !(memory.tags || []).includes(feedFilters.tag)) return false;
   if (feedFilters.month && !String(memory.date || '').startsWith(feedFilters.month)) return false;
   if (feedQuery) {
-    const haystack = [memory.title, memory.text, memory.music, memory.album, memoryPlaceTitles(memory)].join(' ').toLowerCase();
+    const haystack = [memory.title, memory.text, memory.music, memory.album, (memory.tags || []).join(' '), memoryPlaceTitles(memory)].join(' ').toLowerCase();
     if (!haystack.includes(feedQuery)) return false;
   }
   return true;
@@ -2506,6 +2522,54 @@ function renderFeedFilters() {
   albums.value = feedFilters.album;
   $('#filter-month').value = feedFilters.month;
   $('#filter-fav').classList.toggle('is-active', feedFilters.favorite);
+  const tags = $('#filter-tag');
+  if (tags) {
+    const tagValues = Array.from(new Set(state.memories.filter((m) => !m.deleted).flatMap((m) => m.tags || []))).sort();
+    tags.innerHTML = '<option value="">Тег</option>' + tagValues.map((tag) => '<option value="' + esc(tag) + '">' + esc(tag) + '</option>').join('');
+    tags.value = feedFilters.tag || '';
+  }
+}
+
+function openAlbumsSheet() {
+  const albums = new Map();
+  for (const memory of state.memories) {
+    if (!memory || memory.deleted || !memory.album) continue;
+    if (!albums.has(memory.album)) albums.set(memory.album, { name: memory.album, count: 0, cover: null });
+    const entry = albums.get(memory.album);
+    entry.count += 1;
+    if (!entry.cover && (memory.photoUrl || memory.photo || (memory.gallery || []).length)) entry.cover = memory;
+  }
+  const list = Array.from(albums.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Альбомы</h2>',
+    '<p class="sheet-sub">Фото и моменты, собранные по альбомам.</p>',
+    '<div class="albums-grid">',
+    list.length
+      ? list.map((album) => j(
+          '<button class="album-card" type="button" data-open-album="', esc(album.name), '">',
+          album.cover ? coverTag(album.cover, 'album-cover') : '<span class="album-cover" style="display:grid;place-items:center;font-size:32px">📷</span>',
+          '<span class="album-body"><b>', esc(album.name), '</b><small>', plural(album.count, ['момент', 'момента', 'моментов']), '</small></span>',
+          '</button>'
+        )).join('')
+      : '<p class="jar-empty">Пока нет альбомов. Добавьте альбом при создании воспоминания.</p>',
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  hydratePhotos(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelectorAll('[data-open-album]').forEach((button) => {
+    button.addEventListener('click', () => {
+      feedFilters = { favorite: false, mood: '', album: button.dataset.openAlbum, tag: '', month: '' };
+      feedQuery = '';
+      const search = $('#feed-search');
+      if (search) search.value = '';
+      closeSheet();
+      renderFeed();
+      toast('Альбом: ' + button.dataset.openAlbum);
+    });
+  });
 }
 
 function renderFeed() {
@@ -2517,7 +2581,7 @@ function renderFeed() {
     .filter((item) => !item.deleted)
     .filter(memoryMatchesFilters)
     .sort(sortMemories);
-  const filtered = Boolean(feedQuery || feedFilters.favorite || feedFilters.mood || feedFilters.album || feedFilters.month);
+  const filtered = Boolean(feedQuery || feedFilters.favorite || feedFilters.mood || feedFilters.album || feedFilters.tag || feedFilters.month);
   $('#feed-sub').textContent = filtered
     ? (memories.length ? 'Нашли ' + plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']) : 'Ничего не нашлось')
     : memories.length
@@ -3947,6 +4011,8 @@ function openChatDeleteConfirm(message) {
       if (target) {
         target.deleted = true;
         target.updatedAt = Date.now();
+        if (target.videoUrl) removeRemoteMediaItem({ url: target.videoUrl }).catch(() => {});
+        if (target.photoUrl) removeRemoteMediaItem({ url: target.photoUrl }).catch(() => {});
       }
       save();
       closeSheet();
@@ -4352,6 +4418,8 @@ function openMemorySheet(memory) {
     '<input name="music" maxlength="120" placeholder="Название или ссылка" value="', memory ? esc(memory.music || '') : '', '"></label>',
     '<label class="field"><span>Альбом (необязательно)</span>',
     '<input name="album" maxlength="40" placeholder="Например, Лето 2026" value="', memory ? esc(memory.album || '') : '', '"></label>',
+    '<label class="field"><span>Теги (через запятую)</span>',
+    '<input name="tags" maxlength="160" placeholder="море, закат, поездка" value="', memory && Array.isArray(memory.tags) ? esc(memory.tags.join(', ')) : '', '"></label>',
     '<label class="field"><span>Капсула времени (необязательно)</span>',
     '<input name="openAt" type="date" value="', memory && memory.openAt ? esc(memory.openAt) : '', '"></label>',
     '<p class="micro">Если выбрать дату в будущем, воспоминание будет закрыто до неё.</p>',
@@ -4588,6 +4656,7 @@ function openMemorySheet(memory) {
       text,
       music: String(data.get('music') || '').trim().slice(0, 120),
       album: String(data.get('album') || '').trim().slice(0, 40),
+      tags: String(data.get('tags') || '').split(',').map((tag) => tag.trim().slice(0, 24)).filter(Boolean).slice(0, 8),
       photoCaption: String(data.get('photoCaption') || '').trim().slice(0, 120),
       gallery: draft.gallery.map((item) => {
         const { preview, ...rest } = item;
@@ -4648,6 +4717,7 @@ function openLockedDetail(memory) {
         if (target) {
           target.deleted = true;
           target.updatedAt = Date.now();
+          for (const item of target.gallery || []) removeRemoteMediaItem(item).catch(() => {});
         }
         save();
         await removeRemotePhoto(memory);
@@ -4692,6 +4762,7 @@ function openMemoryDetail(memory) {
         )).join('') + '</div>'
       : '',
     musicMarkup(memory.music),
+    (memory.tags || []).length ? '<div class="memory-tags">' + memory.tags.map((tag) => '<span>#' + esc(tag) + '</span>').join('') + '</div>' : '',
     '<div class="reactions" data-reaction-box>', reactionButtonsMarkup(memory), '</div>',
     '<div class="sheet-actions">',
     '<button class="btn btn-soft" type="button" data-fav>', memory.favorite ? '★ В избранном' : '☆ В избранное', '</button>',
@@ -5436,6 +5507,7 @@ function fromPayload(payload) {
       ...item,
       gallery: normalizeGallery(item.gallery),
       photoCaption: String(item.photoCaption || '').slice(0, 120),
+      tags: Array.isArray(item.tags) ? item.tags.map((tag) => String(tag).slice(0, 24)).filter(Boolean).slice(0, 8) : [],
     })),
     dates: normalizeEntities(payload.dates),
     plans: normalizeEntities(payload.plans),
@@ -6089,11 +6161,46 @@ document.addEventListener('visibilitychange', () => {
 /* ---------------- boot & events ---------------- */
 
 function showWelcome() {
+  $('#onboarding').hidden = true;
   $('#welcome').hidden = false;
   $('#main').hidden = true;
   const startInput = $('#w-start');
   startInput.max = iso();
   startInput.value = '';
+}
+
+const ONBOARDING_SLIDES = [
+  { emoji: '❤️', title: 'Только вы двое', text: 'Дни вместе, воспоминания, даты и сообщения — в одном тихом месте.' },
+  { emoji: '📸', title: 'Всё важное рядом', text: 'Фото, видео, музыка и маленькие счётчики, которые смешно вспоминать.' },
+  { emoji: '🔒', title: 'Приватно', text: 'Текст и фото шифруются. Синхронизация — только между вашими телефонами.' },
+];
+let onboardingIndex = 0;
+
+function onboardingSeen() {
+  try { return localStorage.getItem('dvoje.onboarded') === '1'; } catch (error) { return true; }
+}
+
+function renderOnboarding() {
+  const slide = ONBOARDING_SLIDES[onboardingIndex];
+  $('#onb-emoji').textContent = slide.emoji;
+  $('#onb-title').textContent = slide.title;
+  $('#onb-text').textContent = slide.text;
+  $('#onb-dots').innerHTML = ONBOARDING_SLIDES.map((_, index) => '<i class="' + (index === onboardingIndex ? 'is-active' : '') + '"></i>').join('');
+  $('#onb-next').textContent = onboardingIndex === ONBOARDING_SLIDES.length - 1 ? 'Начать' : 'Далее';
+}
+
+function showOnboarding() {
+  $('#welcome').hidden = true;
+  $('#main').hidden = true;
+  $('#onboarding').hidden = false;
+  onboardingIndex = 0;
+  renderOnboarding();
+}
+
+function finishOnboarding() {
+  try { localStorage.setItem('dvoje.onboarded', '1'); } catch (error) {}
+  $('#onboarding').hidden = true;
+  showWelcome();
 }
 
 function boot() {
@@ -6109,7 +6216,8 @@ function boot() {
     }
   }
   if (!hasProfile()) {
-    showWelcome();
+    if (!onboardingSeen()) showOnboarding();
+    else showWelcome();
     return;
   }
   $('#welcome').hidden = true;
@@ -6136,6 +6244,14 @@ function switchTab(tab) {
 }
 
 function wire() {
+  on('#onb-next', 'click', () => {
+    if (onboardingIndex >= ONBOARDING_SLIDES.length - 1) finishOnboarding();
+    else {
+      onboardingIndex += 1;
+      renderOnboarding();
+    }
+  });
+  on('#onb-skip', 'click', finishOnboarding);
   $('#welcome-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const me = $('#w-me').value.trim();
@@ -6370,8 +6486,13 @@ function wire() {
     feedFilters.month = event.target.value;
     renderFeed();
   });
+  on('#filter-tag', 'change', (event) => {
+    feedFilters.tag = event.target.value;
+    renderFeed();
+  });
+  on('#albums-btn', 'click', openAlbumsSheet);
   on('#filter-clear', 'click', () => {
-    feedFilters = { favorite: false, mood: '', album: '', month: '' };
+    feedFilters = { favorite: false, mood: '', album: '', tag: '', month: '' };
     feedQuery = '';
     const search = $('#feed-search');
     if (search) search.value = '';
