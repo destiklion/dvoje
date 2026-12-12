@@ -562,6 +562,14 @@ async function hydratePhotos(root = document) {
       img.remove();
     }
   }
+  const encrypted = $$('img[data-enc-photo]', root).filter((img) => !img.dataset.loaded);
+  for (const img of encrypted) {
+    const url = await decryptPhotoUrl(img.dataset.encPhoto);
+    if (url) {
+      img.src = url;
+      img.dataset.loaded = '1';
+    }
+  }
 }
 
 async function compressImage(file, maxSide = 1400, quality = 0.82) {
@@ -586,6 +594,53 @@ async function compressImage(file, maxSide = 1400, quality = 0.82) {
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   if (source.close) source.close();
   return canvas.toDataURL('image/jpeg', quality);
+}
+
+const encryptedPhotoCache = new Map();
+
+async function encryptBlob(blob) {
+  const key = await syncKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, await blob.arrayBuffer());
+  return new Blob([iv, new Uint8Array(cipher)], { type: 'application/octet-stream' });
+}
+
+async function decryptBlob(blob, mime) {
+  const key = await syncKey();
+  const buffer = await blob.arrayBuffer();
+  const iv = new Uint8Array(buffer.slice(0, 12));
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, buffer.slice(12));
+  return new Blob([plain], { type: mime || 'image/jpeg' });
+}
+
+async function makeThumbnail(dataUrl, maxSide = 480, quality = 0.72) {
+  const image = await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = dataUrl;
+  });
+  const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+async function decryptPhotoUrl(url) {
+  if (!url) return '';
+  if (encryptedPhotoCache.has(url)) return encryptedPhotoCache.get(url);
+  const promise = fetch(url)
+    .then((response) => {
+      if (!response.ok) throw new Error('photo ' + response.status);
+      return response.blob();
+    })
+    .then((blob) => decryptBlob(blob, 'image/jpeg'))
+    .then((blob) => URL.createObjectURL(blob))
+    .catch(() => '');
+  encryptedPhotoCache.set(url, promise);
+  return promise;
 }
 
 function dataUrlToBlob(dataUrl) {
@@ -688,26 +743,46 @@ async function uploadPhoto(memory) {
   if (!state.sync.enabled) return '';
   const data = await getPhoto(memory.id);
   if (!data) return '';
+  const thumb = await makeThumbnail(data);
   const folder = await roomFolder();
-  const path = folder + '/' + memory.id + '.jpg';
+  const path = folder + '/' + memory.id + '.enc';
+  const thumbPath = folder + '/' + memory.id + '-thumb.enc';
+  const fullBody = await encryptBlob(dataUrlToBlob(data));
+  const thumbBody = await encryptBlob(dataUrlToBlob(thumb));
+  const headers = { ...syncHeaders(), 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' };
   const response = await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
     method: 'POST',
-    headers: { ...syncHeaders(), 'Content-Type': 'image/jpeg', 'x-upsert': 'true' },
-    body: dataUrlToBlob(data),
+    headers,
+    body: fullBody,
   });
   if (!response.ok) throw new Error('photo upload ' + response.status);
-  return syncBase() + '/storage/v1/object/public/memories/' + path;
+  const thumbResponse = await fetch(syncBase() + '/storage/v1/object/memories/' + thumbPath, {
+    method: 'POST',
+    headers,
+    body: thumbBody,
+  });
+  if (!thumbResponse.ok) throw new Error('thumb upload ' + thumbResponse.status);
+  memory.photoEnc = true;
+  memory.photoUrl = syncBase() + '/storage/v1/object/public/memories/' + path;
+  memory.thumbUrl = syncBase() + '/storage/v1/object/public/memories/' + thumbPath;
+  return memory.photoUrl;
 }
 
 async function removeRemotePhoto(memory) {
   if (!memory || !memory.photoUrl || !state.sync.enabled) return;
   try {
     const folder = await roomFolder();
-    const path = folder + '/' + memory.id + '.jpg';
-    await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
+    const suffix = memory.photoEnc ? '.enc' : '.jpg';
+    await fetch(syncBase() + '/storage/v1/object/memories/' + folder + '/' + memory.id + suffix, {
       method: 'DELETE',
       headers: syncHeaders(),
     });
+    if (memory.photoEnc) {
+      await fetch(syncBase() + '/storage/v1/object/memories/' + folder + '/' + memory.id + '-thumb.enc', {
+        method: 'DELETE',
+        headers: syncHeaders(),
+      });
+    }
   } catch (error) {}
 }
 
@@ -752,9 +827,13 @@ async function uploadPendingPhotos() {
   return changed;
 }
 
-function photoTag(memory, className) {
+function photoTag(memory, className, full = false) {
   if (!memory) return '';
-  if (memory.photoUrl) return '<img class="' + className + '" src="' + esc(memory.photoUrl) + '" alt="">';
+  if (memory.photoEnc && memory.photoUrl) {
+    const url = full ? memory.photoUrl : (memory.thumbUrl || memory.photoUrl);
+    return '<img class="' + className + '" data-enc-photo="' + esc(url) + '" loading="lazy" alt="">';
+  }
+  if (memory.photoUrl) return '<img class="' + className + '" src="' + esc(memory.photoUrl) + '" loading="lazy" alt="">';
   if (memory.photo) return '<img class="' + className + '" data-photo="' + esc(memory.id) + '" alt="">';
   return '';
 }
@@ -814,6 +893,8 @@ function mergeMemories(localList, remoteList) {
       ...newer,
       reactions: { ...(older.reactions || {}), ...(newer.reactions || {}) },
       photoUrl: newer.photoUrl || older.photoUrl || '',
+      photoEnc: Boolean(newer.photoEnc || older.photoEnc),
+      thumbUrl: newer.thumbUrl || older.thumbUrl || '',
     };
     merged.photo = Boolean(merged.photo || merged.photoUrl);
     map.set(item.id, merged);
@@ -2464,9 +2545,7 @@ function renderChat(forceScroll) {
       );
     }
     if (message.type === 'photo') {
-      const photo = message.photoUrl
-        ? '<img class="chat-photo" src="' + esc(message.photoUrl) + '" alt="Фото">'
-        : '<img class="chat-photo" data-photo="' + esc(message.id) + '" alt="Фото">';
+      const photo = photoTag(message, 'chat-photo', true);
       return prefix + j(
         '<div class="chat-bubble has-photo ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
@@ -3177,9 +3256,11 @@ function openMemorySheet(memory) {
     } else if (draft.photoKept && memory) {
       photoArea.innerHTML = j(
         '<div class="photo-preview">',
-        memory.photoUrl
-          ? '<img src="' + esc(memory.photoUrl) + '" alt="Фото воспоминания">'
-          : '<img data-photo="' + esc(memory.id) + '" alt="Фото воспоминания">',
+        memory.photoEnc
+          ? photoTag(memory, '', false)
+          : memory.photoUrl
+            ? '<img src="' + esc(memory.photoUrl) + '" alt="Фото воспоминания">'
+            : '<img data-photo="' + esc(memory.id) + '" alt="Фото воспоминания">',
         '<button class="photo-remove" type="button" data-remove-photo aria-label="Убрать фото">✕</button>',
         '</div>'
       );
@@ -3273,6 +3354,8 @@ function openMemorySheet(memory) {
       mood: draft.mood,
       photo: hasPhoto,
       photoUrl: hasPhoto ? (draft.photoData ? '' : (memory && memory.photoUrl) || '') : '',
+      photoEnc: hasPhoto && !draft.photoData ? Boolean(memory && memory.photoEnc) : false,
+      thumbUrl: hasPhoto && !draft.photoData ? (memory && memory.thumbUrl) || '' : '',
       openAt: openAt && openAt > iso() ? openAt : '',
       reactions: memory && memory.reactions ? memory.reactions : {},
       createdAt: memory ? memory.createdAt : Date.now(),
@@ -3355,7 +3438,7 @@ function openMemoryDetail(memory) {
   wrap.innerHTML = j(
     '<h2>', esc(memory.title), '</h2>',
     '<p class="detail-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</p>',
-    photoTag(memory, 'detail-photo'),
+    photoTag(memory, 'detail-photo', true),
     memory.text ? '<p class="detail-text">' + esc(memory.text) + '</p>' : '',
     musicMarkup(memory.music),
     '<div class="reactions" data-reaction-box>', reactionButtonsMarkup(memory), '</div>',
@@ -3489,6 +3572,7 @@ async function printBook() {
     parts.push('<h2 class="print-title">', esc(memory.title), '</h2>');
     {
       let src = memory.photoUrl || '';
+      if (memory.photoEnc && memory.photoUrl) src = await decryptPhotoUrl(memory.photoUrl);
       if (!src && memory.photo) {
         const data = await getPhoto(memory.id);
         if (data) src = data;
