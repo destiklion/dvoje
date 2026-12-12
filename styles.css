@@ -2245,3 +2245,42 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 .year-preview { width: 100%; border-radius: 18px; display: block; margin: 8px 0 12px; }
 
 .print-caption { font-size: 9pt; color: #8a6473; margin: 4px 0 8px; font-style: italic; }
+
+.question-form { display: flex; gap: 8px; margin-top: 10px; }
+.question-form input { flex: 1; min-width: 0; }
+.question-form button {
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 18px;
+}
+.question-partner { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.question-history { margin-top: 10px; }
+.question-answer-row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.question-answer-row b { display: block; font-size: 12px; color: var(--accent); margin-bottom: 3px; }
+.question-answer-row p { font-size: 13px; margin: 0 0 5px; }
+.question-answer-row small { color: var(--muted); font-size: 11px; }
+.question-history-list { max-height: 420px; overflow: auto; }
+
+.relationship-card { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 16px; }
+.relationship-emoji { font-size: 28px; }
+.relationship-card b { display: block; font-size: 14px; }
+.relationship-card small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.mood-chart { display: flex; align-items: flex-end; gap: 6px; height: 160px; padding: 10px 0 4px; }
+.mood-bar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; height: 100%; }
+.mood-bar i { display: block; width: 100%; max-width: 18px; border-radius: 6px 6px 2px 2px; background: var(--accent); min-height: 3px; }
+.mood-bar small { font-size: 8px; color: var(--muted); writing-mode: vertical-rl; transform: rotate(180deg); }
+.stat-line { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.stat-line b { color: var(--accent); }
+.mood-counts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mood-counts span { background: var(--field); border-radius: 999px; padding: 5px 9px; font-size: 12px; }
+
+.places-map { height: 300px; border-radius: 18px; margin: 8px 0 12px; background: var(--field); z-index: 0; }
+.places-map .leaflet-control-attribution { font-size: 9px; }
+.places-note { font-size: 11px; color: var(--muted); margin: 4px 0 8px; }
+.places-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.places-form input, .places-form select { min-width: 0; }
+.places-form .wide { grid-column: 1 / -1; }
+.places-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; margin-top: 10px; }
+.place-row { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.place-row span { flex: 1; min-width: 0; }
+.place-row small { color: var(--muted); font-size: 10px; display: block; }
+.place-row button { color: var(--muted); }

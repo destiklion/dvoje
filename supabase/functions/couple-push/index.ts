@@ -32,11 +32,12 @@ async function sendToRoom(code: string, from: string | null, title: string, body
 async function sendReminders() {
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
+  const plus1 = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
   const plus3 = new Date(now.getTime() + 3 * 86400000).toISOString().slice(0, 10);
   const { data, error } = await supabase
     .from('push_reminders')
     .select('code, device, title, date, last_sent')
-    .in('date', [today, plus3]);
+    .in('date', [today, plus1, plus3]);
   if (error) throw error;
   let sent = 0;
   const handled = new Set<string>();
@@ -45,7 +46,7 @@ async function sendReminders() {
     const key = row.code + '|' + row.title + '|' + row.date;
     if (handled.has(key)) continue;
     handled.add(key);
-    const prefix = row.date === today ? 'Сегодня: ' : 'Через 3 дня: ';
+    const prefix = row.date === today ? 'Сегодня: ' : row.date === plus1 ? 'Завтра: ' : 'Через 3 дня: ';
     await sendToRoom(row.code, null, 'Важная дата', prefix + row.title, 'remind');
     await supabase
       .from('push_reminders')

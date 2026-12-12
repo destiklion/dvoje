@@ -338,6 +338,9 @@ function blankState() {
     offenses: { me: {}, partner: {} },
     nuts: [],
     lastSeen: {},
+    answers: [],
+    checkinLog: [],
+    places: [],
     dates: [],
     plans: [],
     day: { date: '', compliment: 0 },
@@ -494,6 +497,9 @@ function normalize(raw) {
     },
     nuts: normalizeNuts(raw.nuts),
     lastSeen: normalizeTimestamps(raw.lastSeen),
+    answers: normalizeEntities(raw.answers),
+    checkinLog: normalizeEntities(raw.checkinLog),
+    places: normalizeEntities(raw.places),
     day: { ...base.day, ...(raw.day || {}) },
     sync: { ...base.sync, ...(raw.sync || {}) },
   };
@@ -1173,6 +1179,10 @@ async function registerReminders() {
   const anniversary = anniversaryNext();
   if (anniversary) list.push({ title: 'Годовщина', date: iso(anniversary.date) });
   for (const item of upcomingDates()) list.push({ title: item.title, date: iso(item.date) });
+  for (const memory of state.memories || []) {
+    if (!memory || memory.deleted || !memory.openAt) continue;
+    if (memory.openAt > iso()) list.push({ title: 'Капсула: ' + memory.title, date: memory.openAt });
+  }
   const trimmed = list.slice(0, 50);
   const key = state.sync.code + '|' + trimmed.map((item) => item.title + '@' + item.date).join('|');
   if (key === remindersKey) return;
@@ -1809,6 +1819,311 @@ function openNutsStats() {
   wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
 }
 
+function ensureCheckinLog() {
+  if (!Array.isArray(state.checkinLog)) state.checkinLog = [];
+  let changed = false;
+  for (const device of Object.keys(state.checkins || {})) {
+    const entry = state.checkins[device];
+    if (!entry || !entry.date || !entry.mood) continue;
+    const id = entry.date + ':' + device;
+    if (!state.checkinLog.some((item) => item.id === id)) {
+      state.checkinLog.push({
+        id,
+        date: entry.date,
+        device,
+        mood: entry.mood,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      changed = true;
+    }
+  }
+  if (changed) saveQuiet();
+}
+
+function moodScore(mood) {
+  return { '🥰': 5, '😊': 4, '😐': 3, '😴': 2, '🥲': 2 }[mood] || 0;
+}
+
+function placeKindLabel(kind) {
+  return kind === 'wish' ? 'Хочу побывать' : 'Были';
+}
+
+function memoryTitleById(id) {
+  const memory = (state.memories || []).find((item) => item && item.id === id);
+  return memory ? memory.title : '';
+}
+
+function openPlacesMap() {
+  if (!window.L) {
+    toast('Карта не загрузилась');
+    return;
+  }
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Карта мест</h2>',
+    '<p class="sheet-sub">Отметьте, где вы были, и куда хотите попасть.</p>',
+    '<div class="places-map" id="places-map"></div>',
+    '<p class="places-note" id="places-pick-note">Нажмите на карту, чтобы выбрать точку.</p>',
+    '<div class="places-form">',
+    '<input class="wide" id="place-title" maxlength="80" placeholder="Название места">',
+    '<select id="place-kind"><option value="been">Были</option><option value="wish">Хочу побывать</option></select>',
+    '<select id="place-memory"><option value="">Без воспоминания</option>', (state.memories || []).filter((m) => !m.deleted).map((m) => '<option value="' + esc(m.id) + '">' + esc(m.title) + '</option>').join(''), '</select>',
+    '<input id="place-note" class="wide" maxlength="160" placeholder="Заметка (необязательно)">',
+    '<button class="btn btn-primary wide" id="place-add" type="button">Добавить место</button>',
+    '</div>',
+    '<div class="places-list" id="places-list"></div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  const map = L.map('places-map', { zoomControl: true }).setView([50.4501, 30.5234], 10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '© OpenStreetMap',
+  }).addTo(map);
+  let marker = null;
+  let picked = null;
+
+  function drawPlaces() {
+    if (marker) {
+      map.removeLayer(marker);
+      marker = null;
+    }
+    for (const place of state.places || []) {
+      if (!place || place.deleted) continue;
+      const color = place.kind === 'wish' ? '#7c4de0' : '#d9435f';
+      const pin = L.circleMarker([Number(place.lat), Number(place.lng)], {
+        radius: 8,
+        color: '#fff',
+        weight: 3,
+        fillColor: color,
+        fillOpacity: 1,
+      }).addTo(map);
+      const memory = memoryTitleById(place.memoryId);
+      pin.bindPopup('<b>' + esc(place.title) + '</b><br>' + esc(placeKindLabel(place.kind)) + (memory ? '<br>🎞 ' + esc(memory) : '') + (place.note ? '<br>' + esc(place.note) : ''));
+    }
+  }
+
+  function renderPlacesList() {
+    const list = wrap.querySelector('#places-list');
+    const places = (state.places || []).filter((place) => place && !place.deleted).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+    list.innerHTML = places.length
+      ? places.map((place) => j(
+          '<div class="place-row"><span><b>', esc(place.title), '</b><small>', esc(placeKindLabel(place.kind)), memoryTitleById(place.memoryId) ? ' · 🎞 ' + esc(memoryTitleById(place.memoryId)) : '', '</small></span>',
+          '<button type="button" data-place-delete="', esc(place.id), '" aria-label="Удалить">×</button></div>'
+        )).join('')
+      : '<p class="jar-empty">Пока нет мест. Нажмите на карту и добавьте первое.</p>';
+    list.querySelectorAll('[data-place-delete]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const place = state.places.find((item) => item.id === button.dataset.placeDelete);
+        if (!place) return;
+        place.deleted = true;
+        place.updatedAt = Date.now();
+        save();
+        drawPlaces();
+        renderPlacesList();
+      });
+    });
+  }
+
+  map.on('click', (event) => {
+    picked = { lat: event.latlng.lat, lng: event.latlng.lng };
+    if (marker) map.removeLayer(marker);
+    marker = L.circleMarker([picked.lat, picked.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#d9435f', fillOpacity: 1 }).addTo(map);
+    wrap.querySelector('#places-pick-note').textContent = 'Точка выбрана: ' + picked.lat.toFixed(4) + ', ' + picked.lng.toFixed(4);
+  });
+
+  wrap.querySelector('#place-add').addEventListener('click', () => {
+    const title = wrap.querySelector('#place-title').value.trim();
+    if (!title) {
+      toast('Введите название');
+      return;
+    }
+    if (!picked) {
+      toast('Нажмите на карту, чтобы выбрать точку');
+      return;
+    }
+    state.places.push({
+      id: uid(),
+      title: title.slice(0, 80),
+      kind: wrap.querySelector('#place-kind').value === 'wish' ? 'wish' : 'been',
+      memoryId: wrap.querySelector('#place-memory').value || '',
+      note: wrap.querySelector('#place-note').value.trim().slice(0, 160),
+      lat: picked.lat,
+      lng: picked.lng,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    save();
+    playSound('success');
+    drawPlaces();
+    renderPlacesList();
+    picked = null;
+    wrap.querySelector('#place-title').value = '';
+    wrap.querySelector('#place-note').value = '';
+    wrap.querySelector('#places-pick-note').textContent = 'Место добавлено. Нажмите на карту для следующего.';
+  });
+
+  drawPlaces();
+  renderPlacesList();
+  setTimeout(() => map.invalidateSize(), 200);
+}
+
+function openRelationshipStats() {
+  ensureCheckinLog();
+  const log = state.checkinLog || [];
+  const dates = new Set(log.map((entry) => entry.date));
+  const cursor = startOfDay(new Date());
+  if (!dates.has(iso(cursor))) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (dates.has(iso(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  const months = {};
+  for (const entry of log) {
+    const key = String(entry.date).slice(0, 7);
+    months[key] = (months[key] || 0) + moodScore(entry.mood);
+  }
+  let warmMonth = '';
+  let warmScore = -1;
+  for (const [key, score] of Object.entries(months)) {
+    if (score > warmScore) {
+      warmScore = score;
+      warmMonth = key;
+    }
+  }
+  if (!warmMonth) {
+    const byMonth = {};
+    for (const memory of state.memories.filter((item) => !item.deleted)) {
+      const key = String(memory.date).slice(0, 7);
+      byMonth[key] = (byMonth[key] || 0) + 1;
+    }
+    for (const [key, score] of Object.entries(byMonth)) {
+      if (score > warmScore) {
+        warmScore = score;
+        warmMonth = key;
+      }
+    }
+  }
+
+  const counts = {};
+  for (const entry of log) counts[entry.mood] = (counts[entry.mood] || 0) + 1;
+
+  const days = [];
+  for (let offset = 13; offset >= 0; offset -= 1) {
+    const date = startOfDay(new Date());
+    date.setDate(date.getDate() - offset);
+    const key = iso(date);
+    const score = log.filter((entry) => entry.date === key).reduce((sum, entry) => sum + moodScore(entry.mood), 0);
+    days.push({ key, score, label: String(date.getDate()) });
+  }
+  const maxScore = Math.max(1, ...days.map((day) => day.score));
+
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Статистика отношений</h2>',
+    '<p class="sheet-sub">Настроение и чек-ины за последние дни.</p>',
+    '<div class="stat-line"><span>Серия чек-инов</span><b>', plural(streak, ['день', 'дня', 'дней']), '</b></div>',
+    '<div class="stat-line"><span>Всего отметок</span><b>', numberFmt.format(log.length), '</b></div>',
+    '<div class="stat-line"><span>Самый тёплый месяц</span><b>', esc(warmMonth ? monthLabel(warmMonth) : '—'), '</b></div>',
+    '<div class="mood-chart">',
+    days.map((day) => j(
+      '<div class="mood-bar" title="', esc(day.key), '"><i style="height:', Math.round((day.score / maxScore) * 100), '%"></i><small>', day.label, '</small></div>'
+    )).join(''),
+    '</div>',
+    '<div class="mood-counts">',
+    CHECKIN_MOODS.map((mood) => '<span>' + mood + ' ' + numberFmt.format(counts[mood] || 0) + '</span>').join(''),
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+}
+
+function questionForDate(date) {
+  const day = Math.floor(startOfDay(parseISO(date)).getTime() / 86400000) % QUESTIONS.length;
+  return QUESTIONS[(day + QUESTIONS.length) % QUESTIONS.length];
+}
+
+function answerFor(date, device) {
+  return (state.answers || []).find((entry) => entry && entry.date === date && entry.device === device) || null;
+}
+
+function renderQuestion() {
+  const date = iso();
+  $('#question-text').textContent = questionForDate(date);
+  const input = $('#question-answer');
+  const mine = answerFor(date, state.deviceId);
+  if (input && document.activeElement !== input) input.value = mine ? mine.text : '';
+  let partner = null;
+  for (const entry of state.answers || []) {
+    if (entry && entry.date === date && entry.device !== state.deviceId && entry.text) partner = entry;
+  }
+  const partnerNode = $('#question-partner');
+  if (partnerNode) {
+    partnerNode.textContent = partner
+      ? (otherName() || 'Партнёр') + ': ' + partner.text
+      : 'Вторая половинка ещё не ответила.';
+  }
+}
+
+function submitQuestionAnswer(event) {
+  if (event) event.preventDefault();
+  const input = $('#question-answer');
+  const text = input.value.trim();
+  if (!text) return;
+  const date = iso();
+  const id = date + ':' + state.deviceId;
+  if (!Array.isArray(state.answers)) state.answers = [];
+  let entry = state.answers.find((item) => item.id === id);
+  if (!entry) {
+    entry = { id, date, device: state.deviceId, question: questionForDate(date), createdAt: Date.now() };
+    state.answers.push(entry);
+  }
+  entry.text = text.slice(0, 300);
+  entry.updatedAt = Date.now();
+  save();
+  renderQuestion();
+  scheduleSync(200);
+  toast('Ответ сохранён');
+}
+
+function openQuestionHistory() {
+  const dates = new Map();
+  for (const entry of state.answers || []) {
+    if (!entry || !entry.text || !entry.date) continue;
+    if (!dates.has(entry.date)) dates.set(entry.date, []);
+    dates.get(entry.date).push(entry);
+  }
+  const sorted = Array.from(dates.keys()).sort().reverse().slice(0, 30);
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Ответы на вопросы</h2>',
+    '<p class="sheet-sub">Ваша история за последние дни.</p>',
+    '<div class="question-history-list">',
+    sorted.length
+      ? sorted.map((date) => {
+          const entries = dates.get(date);
+          const question = (entries.find((entry) => entry.question) || {}).question || questionForDate(date);
+          return j(
+            '<div class="question-answer-row">',
+            '<b>', esc(formatFull(parseISO(date))), '</b>',
+            '<p>', esc(question), '</p>',
+            entries.map((entry) => '<p><strong>' + esc(entry.device === state.deviceId ? 'Ты' : (otherName() || 'Партнёр')) + ':</strong> ' + esc(entry.text) + '</p>').join(''),
+            '</div>'
+          );
+        }).join('')
+      : '<p class="jar-empty">Пока нет ответов. Начните с сегодняшнего вопроса.</p>',
+    '</div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+}
+
 function renderHome() {
   $('#hello').textContent = greeting();
   const todayText = weekdayFmt.format(new Date());
@@ -1835,9 +2150,7 @@ function renderHome() {
   renderIdea();
   renderCheckin();
   renderPoop();
-  const questionIndex = Math.floor(startOfDay(new Date()).getTime() / 86400000) % QUESTIONS.length;
-  const questionNode = $('#question-text');
-  if (questionNode) questionNode.textContent = QUESTIONS[questionIndex];
+  renderQuestion();
 
   const event = nextEvent();
   const holder = $('#next-event');
@@ -4505,6 +4818,9 @@ function payloadOf(source) {
     },
     nuts: (source.nuts || []).map((item) => ({ id: item.id, count: Number(item.count) || (Number(item.me) || 0) + (Number(item.partner) || 0), updatedAt: Number(item.updatedAt) || 0 })),
     lastSeen: source.lastSeen || {},
+    answers: (source.answers || []).map((item) => ({ ...item })),
+    checkinLog: (source.checkinLog || []).map((item) => ({ ...item })),
+    places: (source.places || []).map((item) => ({ ...item })),
     jar: {
       goal: Number(source.jar && source.jar.goal) || 0,
       goalUpdatedAt: Number(source.jar && source.jar.goalUpdatedAt) || 0,
@@ -4568,6 +4884,9 @@ function fromPayload(payload) {
     },
     nuts: normalizeNuts(payload.nuts),
     lastSeen: normalizeTimestamps(payload.lastSeen),
+    answers: normalizeEntities(payload.answers),
+    checkinLog: normalizeEntities(payload.checkinLog),
+    places: normalizeEntities(payload.places),
   };
 }
 
@@ -4686,6 +5005,9 @@ function mergeStates(local, remote) {
     },
     nuts: mergeEntities(local.nuts, remote.nuts),
     lastSeen: mergeDeviceCounts(local.lastSeen, remote.lastSeen),
+    answers: mergeEntities(local.answers, remote.answers),
+    checkinLog: mergeEntities(local.checkinLog, remote.checkinLog),
+    places: mergeEntities(local.places, remote.places),
   };
 }
 
@@ -4708,6 +5030,9 @@ function applyMerged(merged) {
   state.offenses = merged.offenses || { me: {}, partner: {} };
   state.nuts = merged.nuts || [];
   state.lastSeen = merged.lastSeen || {};
+  state.answers = merged.answers || [];
+  state.checkinLog = merged.checkinLog || [];
+  state.places = merged.places || [];
   saveQuiet();
   renderAll();
   applyingRemote = false;
@@ -5285,6 +5610,10 @@ function wire() {
   });
 
   $('#compliment-next').addEventListener('click', nextCompliment);
+  on('#relationship-stats', 'click', openRelationshipStats);
+  on('#places-open', 'click', openPlacesMap);
+  $('#question-form').addEventListener('submit', submitQuestionAnswer);
+  on('#question-history', 'click', openQuestionHistory);
 
   on('#welcome-sync', 'click', () => openSyncSetup());
 
@@ -5557,6 +5886,22 @@ function wire() {
     if (!button) return;
     state.checkins = state.checkins || {};
     state.checkins[state.deviceId] = { date: iso(), mood: button.dataset.checkin };
+    if (!Array.isArray(state.checkinLog)) state.checkinLog = [];
+    const logId = iso() + ':' + state.deviceId;
+    const logEntry = state.checkinLog.find((item) => item.id === logId);
+    if (logEntry) {
+      logEntry.mood = button.dataset.checkin;
+      logEntry.updatedAt = Date.now();
+    } else {
+      state.checkinLog.push({
+        id: logId,
+        date: iso(),
+        device: state.deviceId,
+        mood: button.dataset.checkin,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
     save();
     playSound('pop');
     renderCheckin();
@@ -5596,6 +5941,7 @@ document.addEventListener('keydown', () => ensureAudio(), { once: true });
 
 applyTheme();
 wire();
+ensureCheckinLog();
 boot();
 handleProfileHash();
 handleSyncHash();

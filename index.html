@@ -15,6 +15,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="vendor/leaflet.css">
 <script>
   try {
     var raw = localStorage.getItem('dvoje.v1');
@@ -238,6 +239,12 @@
           <span class="hint">для вас двоих</span>
         </div>
         <p id="question-text"></p>
+        <form class="question-form" id="question-form">
+          <input id="question-answer" maxlength="300" placeholder="Твой ответ…" autocomplete="off" aria-label="Ответ на вопрос дня">
+          <button type="submit" aria-label="Сохранить ответ">→</button>
+        </form>
+        <p class="question-partner" id="question-partner"></p>
+        <button class="link question-history" id="question-history" type="button">история ответов</button>
       </article>
 
       <div id="next-event"></div>
@@ -323,6 +330,16 @@
       <div class="stats" id="stats"></div>
 
       <article class="card summary" id="summary-card"></article>
+
+      <button class="card relationship-card" id="relationship-stats" type="button">
+        <span class="relationship-emoji" aria-hidden="true">📊</span>
+        <span><b>Статистика отношений</b><small>настроение, серия чек-инов и самый тёплый месяц</small></span>
+      </button>
+
+      <button class="card relationship-card" id="places-open" type="button">
+        <span class="relationship-emoji" aria-hidden="true">🗺️</span>
+        <span><b>Карта мест</b><small>где были и куда хотите — с привязкой к воспоминаниям</small></span>
+      </button>
 
       <article class="card plans">
         <div class="card-top">
@@ -528,6 +545,7 @@ grant execute on function public.couple_pull(text) to anon;
 grant execute on function public.couple_push(text, jsonb, bigint) to anon;
 </template>
 
+<script src="vendor/leaflet.js"></script>
 <script src="app.js" type="module"></script>
 </body>
 </html>
