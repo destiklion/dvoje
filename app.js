@@ -6187,6 +6187,13 @@ function wire() {
     button.addEventListener('click', () => adjustNut(Number(button.dataset.nut) || 0));
   });
 
+  on('#home-more', 'click', () => {
+    const sections = $$('.home-secondary');
+    const collapsed = sections.some((section) => section.classList.contains('is-collapsed'));
+    sections.forEach((section) => section.classList.toggle('is-collapsed', !collapsed));
+    const button = $('#home-more');
+    if (button) button.textContent = collapsed ? 'Свернуть настроение и счётчики' : 'Показать настроение и счётчики';
+  });
   $('#compliment-next').addEventListener('click', nextCompliment);
   on('#relationship-stats', 'click', openRelationshipStats);
   on('#places-open', 'click', openPlacesMap);

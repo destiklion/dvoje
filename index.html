@@ -115,7 +115,9 @@
         <p class="idea-text" id="idea-text"></p>
       </article>
 
-      <article class="card massage-card">
+      <button class="btn btn-ghost home-more" id="home-more" type="button">Показать настроение и счётчики</button>
+
+      <article class="card massage-card home-secondary is-collapsed">
         <div class="card-top">
           <span class="eyebrow">Колесо массажа</span>
           <span class="hint">кто делает — решит случай</span>
@@ -123,11 +125,11 @@
         <button class="massage-open" id="massage-open" type="button">🎡 Крутить колесо</button>
       </article>
 
-      <div class="section-head">
+      <div class="section-head home-secondary is-collapsed">
         <h2>Нежность</h2>
         <span class="hint">нажми, чтобы добавить</span>
       </div>
-      <div class="counters" id="counters">
+      <div class="counters home-secondary is-collapsed" id="counters">
         <button class="counter" data-counter="hug" type="button">
           <span class="counter-emoji">🤗</span>
           <span class="counter-value" data-count="hug">0</span>
@@ -145,7 +147,7 @@
         </button>
       </div>
 
-      <article class="card extra-stats">
+      <article class="card extra-stats home-secondary is-collapsed">
         <div class="card-top">
           <span class="eyebrow">Наши счётчики</span>
           <span class="hint">шутливая статистика</span>
@@ -189,7 +191,7 @@
         </div>
       </article>
 
-      <article class="card poop-card">
+      <article class="card poop-card home-secondary is-collapsed">
         <div class="card-top">
           <span class="eyebrow">💩 Счётчик</span>
           <span class="hint">за последние 24 часа · <button class="link" id="poop-refresh" type="button">обновить</button></span>
@@ -218,7 +220,7 @@
         </button>
       </article>
 
-      <article class="card checkin">
+      <article class="card checkin home-secondary is-collapsed">
         <div class="card-top">
           <span class="eyebrow">Как ты сегодня?</span>
           <span class="hint" id="checkin-partner"></span>
@@ -227,7 +229,7 @@
         <p class="micro" id="checkin-hint"></p>
       </article>
 
-      <article class="card compliment">
+      <article class="card compliment home-secondary is-collapsed">
         <div class="card-top">
           <span class="eyebrow">Комплимент дня</span>
           <button class="link" id="compliment-next" type="button">другой</button>
@@ -350,7 +352,7 @@
     </section>
 
     <section class="view" id="view-us" data-view="us" hidden>
-      <div class="view-head"><h1>Мы</h1></div>
+      <div class="view-head"><h1>Ещё</h1></div>
       <p class="view-sub" id="us-sub"></p>
 
       <div class="stats" id="stats"></div>
@@ -512,7 +514,7 @@
     </button>
     <button class="tab" data-tab="us" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 15c2.2 0 4 1.5 4.5 4"/></svg>
-      <span>Мы</span>
+      <span>Ещё</span>
     </button>
   </nav>
 </div>

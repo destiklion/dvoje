@@ -2348,3 +2348,13 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 
 button.month-day { border: none; text-align: left; font-family: inherit; }
 button.month-day:hover { background: var(--field); }
+
+.home-secondary.is-collapsed { display: none !important; }
+.home-more { width: 100%; margin: 6px 0 12px; }
+.feed { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.memory-photo { aspect-ratio: 1; }
+.memory-body { padding: 10px 11px 12px; }
+.memory-title { font-size: 13px; line-height: 1.3; }
+.memory-text { font-size: 11.5px; }
+.memory-date { font-size: 9.5px; }
+@media (max-width: 360px) { .feed { grid-template-columns: 1fr; } }
