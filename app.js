@@ -1183,6 +1183,10 @@ async function registerReminders() {
     if (!memory || memory.deleted || !memory.openAt) continue;
     if (memory.openAt > iso()) list.push({ title: 'Капсула: ' + memory.title, date: memory.openAt });
   }
+  for (const plan of state.plans || []) {
+    if (!plan || plan.deleted || plan.done || !plan.date) continue;
+    if (plan.date >= iso()) list.push({ title: 'План: ' + plan.text, date: plan.date });
+  }
   const trimmed = list.slice(0, 50);
   const key = state.sync.code + '|' + trimmed.map((item) => item.title + '@' + item.date).join('|');
   if (key === remindersKey) return;
@@ -2537,7 +2541,7 @@ function renderUs() {
           '<li class="', plan.done ? 'done' : '', '" data-plan="', esc(plan.id), '">',
           '<button class="check" type="button" data-plan-toggle="', esc(plan.id), '" aria-label="',
           plan.done ? 'Снять отметку' : 'Отметить выполненным', '">✓</button>',
-          '<span class="plan-text">', esc(plan.text), '</span>',
+          '<span class="plan-text">', esc(plan.text), plan.date ? '<small class="plan-date" style="display:block;color:var(--muted);font-size:10px">' + esc(formatMemoryDate(plan.date)) + '</small>' : '', '</span>',
           '<button class="row-delete" type="button" data-plan-delete="', esc(plan.id), '" aria-label="Удалить план">×</button>',
           '</li>'
         )
@@ -5655,7 +5659,7 @@ function wire() {
     const input = $('#plan-input');
     const text = input.value.trim();
     if (!text) return;
-    state.plans.push({ id: uid(), text: text.slice(0, 80), done: false });
+    state.plans.push({ id: uid(), text: text.slice(0, 80), date: String($('#plan-date').value || '').trim(), done: false, updatedAt: Date.now() });
     input.value = '';
     save();
     renderUs();

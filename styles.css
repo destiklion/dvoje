@@ -2284,3 +2284,5 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 .place-row span { flex: 1; min-width: 0; }
 .place-row small { color: var(--muted); font-size: 10px; display: block; }
 .place-row button { color: var(--muted); }
+
+#plan-date { flex: 0 0 118px; font-size: 11px; }

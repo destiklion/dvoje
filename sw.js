@@ -1,4 +1,4 @@
-const CACHE = 'dvoje-v40';
+const CACHE = 'dvoje-v41';
 const ASSETS = [
   './',
   './index.html',
