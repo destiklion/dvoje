@@ -380,6 +380,27 @@ function normalizeTimestamps(raw) {
   return out;
 }
 
+function normalizeGalleryItem(item) {
+  if (!item || !item.id) return null;
+  const url = String(item.url || '');
+  return {
+    id: String(item.id),
+    kind: item.kind === 'video' ? 'video' : 'photo',
+    url,
+    thumb: String(item.thumb || ''),
+    enc: Boolean(item.enc),
+    local: Boolean(item.local) || (!url && !item.enc),
+    caption: String(item.caption || '').slice(0, 120),
+    mime: String(item.mime || (item.kind === 'video' ? 'video/mp4' : 'image/jpeg')),
+    duration: Number(item.duration) || 0,
+    updatedAt: Number(item.updatedAt) || 0,
+  };
+}
+
+function normalizeGallery(list) {
+  return (Array.isArray(list) ? list : []).map(normalizeGalleryItem).filter(Boolean);
+}
+
 function normalizeNuts(raw) {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -457,7 +478,11 @@ function normalize(raw) {
     counters,
     checkins: raw.checkins && typeof raw.checkins === 'object' ? raw.checkins : {},
     wishes: normalizeEntities(raw.wishes),
-    memories: normalizeEntities(raw.memories),
+    memories: normalizeEntities(raw.memories).map((item) => ({
+      ...item,
+      gallery: normalizeGallery(item.gallery),
+      photoCaption: String(item.photoCaption || '').slice(0, 120),
+    })),
     dates: normalizeEntities(raw.dates),
     plans: normalizeEntities(raw.plans),
     messages: normalizeEntities(raw.messages),
@@ -570,6 +595,22 @@ async function hydratePhotos(root = document) {
       img.dataset.loaded = '1';
     }
   }
+  const videos = $$('video[data-enc-video]', root).filter((node) => !node.dataset.loaded);
+  for (const video of videos) {
+    const url = await decryptMediaUrl(video.dataset.encVideo, video.dataset.mime || 'video/mp4');
+    if (url) {
+      video.src = url;
+      video.dataset.loaded = '1';
+    }
+  }
+  const localVideos = $$('video[data-local-video]', root).filter((node) => !node.dataset.loaded);
+  for (const video of localVideos) {
+    const url = await getPhoto(video.dataset.localVideo);
+    if (url) {
+      video.src = url;
+      video.dataset.loaded = '1';
+    }
+  }
 }
 
 async function compressImage(file, maxSide = 1400, quality = 0.82) {
@@ -628,19 +669,24 @@ async function makeThumbnail(dataUrl, maxSide = 480, quality = 0.72) {
   return canvas.toDataURL('image/jpeg', quality);
 }
 
-async function decryptPhotoUrl(url) {
+async function decryptMediaUrl(url, mime) {
   if (!url) return '';
-  if (encryptedPhotoCache.has(url)) return encryptedPhotoCache.get(url);
+  const key = url + '|' + (mime || '');
+  if (encryptedPhotoCache.has(key)) return encryptedPhotoCache.get(key);
   const promise = fetch(url)
     .then((response) => {
-      if (!response.ok) throw new Error('photo ' + response.status);
+      if (!response.ok) throw new Error('media ' + response.status);
       return response.blob();
     })
-    .then((blob) => decryptBlob(blob, 'image/jpeg'))
+    .then((blob) => decryptBlob(blob, mime || 'image/jpeg'))
     .then((blob) => URL.createObjectURL(blob))
     .catch(() => '');
-  encryptedPhotoCache.set(url, promise);
+  encryptedPhotoCache.set(key, promise);
   return promise;
+}
+
+function decryptPhotoUrl(url) {
+  return decryptMediaUrl(url, 'image/jpeg');
 }
 
 function dataUrlToBlob(dataUrl) {
@@ -739,6 +785,53 @@ function roomFolder() {
   return roomFolderPromise;
 }
 
+async function uploadGalleryPhoto(item) {
+  if (!state.sync.enabled) return '';
+  const data = await getPhoto(item.id);
+  if (!data) return '';
+  const thumb = await makeThumbnail(data);
+  const folder = await roomFolder();
+  const path = folder + '/gallery-' + item.id + '.enc';
+  const thumbPath = folder + '/gallery-' + item.id + '-thumb.enc';
+  const headers = { ...syncHeaders(), 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' };
+  const fullResponse = await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
+    method: 'POST',
+    headers,
+    body: await encryptBlob(dataUrlToBlob(data)),
+  });
+  if (!fullResponse.ok) throw new Error('gallery upload ' + fullResponse.status);
+  const thumbResponse = await fetch(syncBase() + '/storage/v1/object/memories/' + thumbPath, {
+    method: 'POST',
+    headers,
+    body: await encryptBlob(dataUrlToBlob(thumb)),
+  });
+  if (!thumbResponse.ok) throw new Error('gallery thumb upload ' + thumbResponse.status);
+  item.url = syncBase() + '/storage/v1/object/public/memories/' + path;
+  item.thumb = syncBase() + '/storage/v1/object/public/memories/' + thumbPath;
+  item.enc = true;
+  item.local = false;
+  return item.url;
+}
+
+async function uploadGalleryVideo(item) {
+  if (!state.sync.enabled) return '';
+  const data = await getPhoto(item.id);
+  if (!data) return '';
+  const folder = await roomFolder();
+  const ext = (item.mime || '').includes('webm') ? 'webm' : 'mp4';
+  const path = folder + '/gallery-' + item.id + '.' + ext + '.enc';
+  const response = await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
+    method: 'POST',
+    headers: { ...syncHeaders(), 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' },
+    body: await encryptBlob(dataUrlToBlob(data)),
+  });
+  if (!response.ok) throw new Error('video upload ' + response.status);
+  item.url = syncBase() + '/storage/v1/object/public/memories/' + path;
+  item.enc = true;
+  item.local = false;
+  return item.url;
+}
+
 async function uploadPhoto(memory) {
   if (!state.sync.enabled) return '';
   const data = await getPhoto(memory.id);
@@ -790,7 +883,19 @@ async function uploadPendingPhotos() {
   if (!state.sync.enabled) return false;
   let changed = false;
   for (const memory of state.memories) {
-    if (!memory || memory.deleted || !memory.photo || memory.photoUrl) continue;
+    if (!memory || memory.deleted) continue;
+    for (const item of memory.gallery || []) {
+      if (!item || !item.local || item.url) continue;
+      try {
+        const url = item.kind === 'video' ? await uploadGalleryVideo(item) : await uploadGalleryPhoto(item);
+        if (url) {
+          item.updatedAt = Date.now();
+          memory.updatedAt = Date.now();
+          changed = true;
+        }
+      } catch (error) {}
+    }
+    if (!memory.photo || memory.photoUrl) continue;
     try {
       const url = await uploadPhoto(memory);
       if (url) {
@@ -802,6 +907,16 @@ async function uploadPendingPhotos() {
   }
   for (const message of state.messages || []) {
     if (!message || message.deleted) continue;
+    if (message.type === 'video' && message.videoEnc === false && !message.videoUrl) {
+      try {
+        const data = await getPhoto(message.id);
+        if (data) {
+          await uploadChatVideo(message, data);
+          changed = true;
+        }
+      } catch (error) {}
+      continue;
+    }
     if (message.type === 'voice' && message.audio && !message.audioUrl) {
       try {
         const data = await getPhoto(message.id);
@@ -825,6 +940,29 @@ async function uploadPendingPhotos() {
   }
   if (changed) saveQuiet();
   return changed;
+}
+
+function galleryPhotoTag(item, className, full = false) {
+  if (!item) return '';
+  if (item.kind === 'video') {
+    if (item.enc && item.url) return '<video class="' + className + '" controls playsinline preload="metadata" data-enc-video="' + esc(item.url) + '" data-mime="' + esc(item.mime || 'video/mp4') + '"></video>';
+    if (item.url) return '<video class="' + className + '" controls playsinline preload="metadata" src="' + esc(item.url) + '"></video>';
+    if (item.local) return '<video class="' + className + '" controls playsinline preload="metadata" data-local-video="' + esc(item.id) + '"></video>';
+    return '';
+  }
+  if (item.enc && item.url) {
+    return '<img class="' + className + '" data-enc-photo="' + esc(full ? item.url : (item.thumb || item.url)) + '" loading="lazy" alt="">';
+  }
+  if (item.url) return '<img class="' + className + '" src="' + esc(item.url) + '" loading="lazy" alt="">';
+  if (item.local) return '<img class="' + className + '" data-photo="' + esc(item.id) + '" alt="">';
+  return '';
+}
+
+function coverTag(memory, className, full = false) {
+  if (!memory) return '';
+  if (memory.photoUrl || memory.photo) return photoTag(memory, className, full);
+  const first = (memory.gallery || []).find((item) => item && item.kind === 'photo' && (item.url || item.local));
+  return first ? galleryPhotoTag(first, className, full) : '';
 }
 
 function photoTag(memory, className, full = false) {
@@ -895,6 +1033,8 @@ function mergeMemories(localList, remoteList) {
       photoUrl: newer.photoUrl || older.photoUrl || '',
       photoEnc: Boolean(newer.photoEnc || older.photoEnc),
       thumbUrl: newer.thumbUrl || older.thumbUrl || '',
+      photoCaption: newer.photoCaption || older.photoCaption || '',
+      gallery: mergeEntities(older.gallery, newer.gallery),
     };
     merged.photo = Boolean(merged.photo || merged.photoUrl);
     map.set(item.id, merged);
@@ -1483,8 +1623,9 @@ function renderFlashback() {
     return;
   }
   const memory = memories[0];
-  const thumb = memory.photo || memory.photoUrl
-    ? '<span class="flashback-thumb">' + photoTag(memory, '') + '</span>'
+  const flashCover = coverTag(memory, '');
+  const thumb = flashCover
+    ? '<span class="flashback-thumb">' + flashCover + '</span>'
     : '<span class="flashback-thumb" aria-hidden="true">' + (memory.mood || '✨') + '</span>';
   holder.innerHTML = j(
     '<button class="flashback-card" type="button" data-thisday="1">',
@@ -1507,8 +1648,8 @@ function openThisDaySheet(memories) {
     memories.map((memory) =>
       j(
         '<button class="mini" type="button" data-open-memory="', esc(memory.id), '">',
-        memory.photo || memory.photoUrl
-          ? '<span class="mini-thumb">' + photoTag(memory, '') + '</span>'
+        coverTag(memory, '')
+          ? '<span class="mini-thumb">' + coverTag(memory, '') + '</span>'
           : '<span class="mini-thumb" aria-hidden="true">' + (memory.mood || '✨') + '</span>',
         '<span class="mini-body">',
         '<span class="mini-title">', esc(memory.title), '</span>',
@@ -1750,8 +1891,9 @@ function miniMemoryMarkup(memory) {
       '</button>'
     );
   }
-  const thumb = memory.photo || memory.photoUrl
-    ? '<span class="mini-thumb">' + photoTag(memory, '') + '</span>'
+  const miniCover = coverTag(memory, '');
+  const thumb = miniCover
+    ? '<span class="mini-thumb">' + miniCover + '</span>'
     : '<span class="mini-thumb" aria-hidden="true">' + (memory.mood || '📷') + '</span>';
   const reactions = reactionSummary(memory);
   const safeReactions = reactions ? esc(reactions) : '';
@@ -1803,7 +1945,7 @@ function renderFeed() {
           '</button>'
         );
       }
-      const photo = photoTag(memory, 'memory-photo');
+      const photo = coverTag(memory, 'memory-photo');
       const text = memory.text ? '<span class="memory-text">' + esc(memory.text) + '</span>' : '';
       const reactions = reactionSummary(memory);
       const safeReactions = reactions ? esc(reactions) : '';
@@ -1811,7 +1953,7 @@ function renderFeed() {
         '<button class="memory" type="button" data-open-memory="', esc(memory.id), '">',
         photo,
         '<span class="memory-body">',
-        '<span class="memory-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</span>',
+        '<span class="memory-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', (memory.gallery || []).length ? ' · +' + (memory.gallery || []).length + ' ещё' : '', '</span>',
         '<span class="memory-title">', esc(memory.title), '</span>',
         text,
         safeReactions ? '<span class="memory-reactions">' + safeReactions + '</span>' : '',
@@ -1864,7 +2006,7 @@ function renderSummary() {
   const card = $('#summary-card');
   if (!card) return;
   const memories = state.memories.filter((item) => !item.deleted);
-  const withPhoto = memories.filter((item) => item.photoUrl || item.photo).length;
+  const withPhoto = memories.filter((item) => item.photoUrl || item.photo || (item.gallery || []).length).length;
   const byMonth = new Map();
   for (const item of memories) {
     const key = String(item.date || '').slice(0, 7);
@@ -2439,6 +2581,7 @@ function chatPreview(message) {
   if (!message) return 'Сообщение';
   if (message.deleted) return 'Сообщение удалено';
   if (message.type === 'photo') return 'Фото';
+  if (message.type === 'video') return 'Видео';
   if (message.type === 'voice') return 'Голосовое сообщение';
   if (message.type === 'sticker') {
     const sticker = stickerById(message.sticker);
@@ -2504,7 +2647,7 @@ function renderChat(forceScroll) {
   applyChatTheme();
   renderChatPresence();
   const messages = (state.messages || [])
-    .filter((message) => message && !message.deleted && (message.text || ['photo', 'sticker', 'voice'].includes(message.type)))
+    .filter((message) => message && !message.deleted && (message.text || ['photo', 'video', 'sticker', 'voice'].includes(message.type)))
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
   if (!messages.length) {
     list.dataset.lastId = '';
@@ -2538,6 +2681,22 @@ function renderChat(forceScroll) {
         '<div class="chat-bubble is-sticker ', mine ? 'is-mine' : '', '">',
         chatReplyMarkup(message),
         '<div class="sticker-card"><img class="sticker-image" src="', sticker.src, '" alt="', esc(sticker.caption), '"></div>',
+        '<span class="chat-time">', time, edited, '</span>',
+        reactions,
+        more,
+        '</div>'
+      );
+    }
+    if (message.type === 'video') {
+      const video = message.videoUrl
+        ? (message.videoEnc
+          ? '<video class="chat-video" controls playsinline preload="metadata" data-enc-video="' + esc(message.videoUrl) + '" data-mime="' + esc(message.mime || 'video/mp4') + '"></video>'
+          : '<video class="chat-video" controls playsinline preload="metadata" src="' + esc(message.videoUrl) + '"></video>')
+        : '<video class="chat-video" controls playsinline preload="metadata" data-local-video="' + esc(message.id) + '"></video>';
+      return prefix + j(
+        '<div class="chat-bubble has-photo ', mine ? 'is-mine' : '', '">',
+        chatReplyMarkup(message),
+        video,
         '<span class="chat-time">', time, edited, '</span>',
         reactions,
         more,
@@ -2643,8 +2802,12 @@ function sendSticker(stickerId) {
 
 async function sendChatPhoto(file) {
   if (!file) return;
+  if (file.type && file.type.startsWith('video/')) {
+    await sendChatVideo(file);
+    return;
+  }
   if (!file.type || !file.type.startsWith('image/')) {
-    toast('Выбери фото');
+    toast('Выбери фото или видео');
     return;
   }
   try {
@@ -2685,6 +2848,76 @@ async function sendChatPhoto(file) {
     }
   } catch (error) {
     toast('Не получилось отправить фото');
+  }
+}
+
+async function uploadChatVideo(message, dataUrl) {
+  if (!state.sync.enabled) return '';
+  const folder = await roomFolder();
+  const ext = (message.mime || '').includes('webm') ? 'webm' : 'mp4';
+  const path = folder + '/' + message.id + '.' + ext + '.enc';
+  const response = await fetch(syncBase() + '/storage/v1/object/memories/' + path, {
+    method: 'POST',
+    headers: { ...syncHeaders(), 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' },
+    body: await encryptBlob(dataUrlToBlob(dataUrl)),
+  });
+  if (!response.ok) throw new Error('video upload ' + response.status);
+  message.videoUrl = syncBase() + '/storage/v1/object/public/memories/' + path;
+  message.videoEnc = true;
+  message.updatedAt = Date.now();
+  saveQuiet();
+  renderChat(true);
+  scheduleSync(200);
+  return message.videoUrl;
+}
+
+async function sendChatVideo(file) {
+  if (file.size > 40 * 1024 * 1024) {
+    toast('Видео слишком большое (макс. 40 МБ)');
+    return;
+  }
+  try {
+    const dataUrl = await blobToDataUrl(file);
+    const duration = await new Promise((resolve) => {
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      video.onloadedmetadata = () => resolve(video.duration || 0);
+      video.onerror = () => resolve(0);
+      video.src = dataUrl;
+    });
+    if (duration > 60) {
+      toast('Видео длиннее 60 секунд');
+      return;
+    }
+    const id = uid();
+    await putPhoto(id, dataUrl);
+    if (!Array.isArray(state.messages)) state.messages = [];
+    const message = {
+      id,
+      type: 'video',
+      videoUrl: '',
+      videoEnc: false,
+      mime: file.type || 'video/mp4',
+      duration: Math.round(duration),
+      text: '',
+      replyTo: chatReplyTo || '',
+      device: state.deviceId,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    state.messages.push(message);
+    save();
+    renderChat(true);
+    scheduleSync(200);
+    notifyChat('Видео');
+    clearChatReply();
+    if (state.sync.enabled) {
+      try {
+        await uploadChatVideo(message, dataUrl);
+      } catch (error) {}
+    }
+  } catch (error) {
+    toast('Не получилось отправить видео');
   }
 }
 
@@ -3038,6 +3271,152 @@ function openChatMessageActions(message) {
   }
 }
 
+async function loadCanvasImage(src) {
+  if (!src) return null;
+  let url = src;
+  try {
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+      const response = await fetch(src);
+      if (!response.ok) return null;
+      url = URL.createObjectURL(await response.blob());
+    }
+    return await new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => resolve(null);
+      image.src = url;
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+async function memoryPhotoForCanvas(memory) {
+  if (memory.photoEnc && memory.photoUrl) return decryptPhotoUrl(memory.photoUrl);
+  if (memory.photoUrl) return memory.photoUrl;
+  if (memory.photo) return getPhoto(memory.id);
+  return '';
+}
+
+async function galleryPhotoForCanvas(item) {
+  if (item.enc && item.url) return decryptPhotoUrl(item.url);
+  if (item.url) return item.url;
+  if (item.local) return getPhoto(item.id);
+  return '';
+}
+
+async function openYearRecap() {
+  toast('Собираем итоги года…');
+  const year = new Date().getFullYear();
+  const memories = state.memories
+    .filter((memory) => !memory.deleted && memory.date && String(memory.date).slice(0, 4) === String(year))
+    .sort(sortMemories);
+  const sources = [];
+  for (const memory of memories) {
+    if (sources.length >= 6) break;
+    if (!isLocked(memory) && (memory.photoUrl || memory.photo)) {
+      sources.push(await memoryPhotoForCanvas(memory));
+    }
+    for (const item of memory.gallery || []) {
+      if (sources.length >= 6) break;
+      if (item.kind === 'photo' && (item.url || item.local)) sources.push(await galleryPhotoForCanvas(item));
+    }
+  }
+  const images = [];
+  for (const src of sources) {
+    if (!src) continue;
+    const image = await loadCanvasImage(src);
+    if (image) images.push(image);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1080;
+  canvas.height = 1350;
+  const ctx = canvas.getContext('2d');
+  const styles = getComputedStyle(document.documentElement);
+  const accent = styles.getPropertyValue('--accent').trim() || '#D9435F';
+  const accent2 = styles.getPropertyValue('--accent-2').trim() || '#F07A5A';
+  const gradient = ctx.createLinearGradient(0, 0, 1080, 1350);
+  gradient.addColorStop(0, accent);
+  gradient.addColorStop(1, accent2);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 1080, 1350);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.font = '600 26px -apple-system, Helvetica, sans-serif';
+  ctx.fillText('Д В О Е · ИТОГИ ГОДА', 70, 100);
+  ctx.fillStyle = '#fff';
+  ctx.font = '600 120px Georgia, serif';
+  ctx.fillText(String(year), 70, 245);
+  ctx.font = '400 34px Georgia, serif';
+  ctx.fillText(state.me + ' и ' + state.partner, 74, 305);
+
+  const stats = [
+    [memories.length, 'воспоминаний'],
+    [images.length, 'фото'],
+    [daysTogether(), 'дней вместе'],
+  ];
+  stats.forEach((entry, index) => {
+    const x = 74 + index * 330;
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 54px Georgia, serif';
+    ctx.fillText(numberFmt.format(entry[0]), x, 390);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.font = '400 20px -apple-system, Helvetica, sans-serif';
+    ctx.fillText(entry[1], x, 420);
+  });
+
+  const cell = 296;
+  const gap = 18;
+  const startX = 74;
+  const startY = 470;
+  for (let index = 0; index < 6; index += 1) {
+    const col = index % 3;
+    const row = Math.floor(index / 3);
+    const x = startX + col * (cell + gap);
+    const y = startY + row * (cell + gap + 34);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, cell, cell, 24);
+    ctx.clip();
+    const image = images[index];
+    if (image) {
+      const scale = Math.max(cell / image.width, cell / image.height);
+      const w = image.width * scale;
+      const h = image.height * scale;
+      ctx.drawImage(image, x + (cell - w) / 2, y + (cell - h) / 2, w, h);
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fillRect(x, y, cell, cell);
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.font = '54px serif';
+      ctx.fillText('♡', x + cell / 2 - 22, y + cell / 2 + 18);
+    }
+    ctx.restore();
+  }
+
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  ctx.font = '400 22px -apple-system, Helvetica, sans-serif';
+  ctx.fillText('наша история · ' + year, 74, 1288);
+
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.95));
+  if (!blob) {
+    toast('Не получилось собрать коллаж');
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Итоги года</h2>',
+    '<p class="sheet-sub">', esc(String(year)), ' · ', plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']), '</p>',
+    '<img class="year-preview" src="', url, '" alt="Итоги года">',
+    '<div class="sheet-actions"><a class="btn btn-primary" href="', url, '" download="dvoje-', year, '.png">Скачать картинку</a>',
+    '<button class="btn btn-ghost" type="button" data-close>Закрыть</button></div>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+}
+
 async function forceAppUpdate() {
   if (!navigator.onLine) {
     toast('Нужен интернет для обновления');
@@ -3198,7 +3577,8 @@ function openMemorySheet(memory) {
   const draft = {
     mood: memory && memory.mood ? memory.mood : DEFAULT_MOOD,
     photoData: null,
-    photoKept: Boolean(memory && memory.photo),
+    photoKept: Boolean(memory && (memory.photo || memory.photoUrl)),
+    gallery: (memory && memory.gallery ? memory.gallery : []).map((item) => ({ ...item })),
   };
 
   const wrap = document.createElement('div');
@@ -3230,6 +3610,11 @@ function openMemorySheet(memory) {
     ),
     '</div></div>',
     '<div class="field"><span>Фото</span><div data-photo-area></div></div>',
+    '<label class="field"><span>Подпись к фото</span>',
+    '<input name="photoCaption" maxlength="120" placeholder="Например, тот самый закат" value="', memory ? esc(memory.photoCaption || '') : '', '"></label>',
+    '<div class="field"><span>Ещё фото и видео</span><div data-gallery-area></div>',
+    '<button class="photo-pick small" type="button" data-gallery-add><span>＋ Добавить фото или видео</span></button>',
+    '</div>',
     '<div class="sheet-actions">',
     '<button class="btn btn-primary" type="submit">Сохранить</button>',
     '<button class="btn btn-ghost" type="button" data-cancel>Отмена</button>',
@@ -3301,6 +3686,103 @@ function openMemorySheet(memory) {
     }
   });
 
+  const galleryArea = wrap.querySelector('[data-gallery-area]');
+  const galleryInput = document.createElement('input');
+  galleryInput.type = 'file';
+  galleryInput.accept = 'image/*,video/*';
+  galleryInput.multiple = true;
+  galleryInput.hidden = true;
+  wrap.appendChild(galleryInput);
+
+  function renderGalleryArea() {
+    if (!draft.gallery.length) {
+      galleryArea.innerHTML = '<p class="micro">Можно добавить несколько фото — у каждого будет своя подпись.</p>';
+      return;
+    }
+    galleryArea.innerHTML = '<div class="gallery-edit">' + draft.gallery.map((item) => j(
+      '<div class="gallery-edit-item" data-gallery-item="', esc(item.id), '">',
+      '<div class="gallery-edit-photo">', item.preview
+        ? (item.kind === 'video' ? '<video src="' + item.preview + '" controls playsinline></video>' : '<img src="' + item.preview + '" alt="">')
+        : galleryPhotoTag(item, '', false), '</div>',
+      '<input maxlength="120" data-gallery-caption="', esc(item.id), '" placeholder="Подпись" value="', esc(item.caption || ''), '">',
+      '<button type="button" class="photo-remove" data-gallery-remove="', esc(item.id), '" aria-label="Убрать">✕</button>',
+      '</div>'
+    )).join('') + '</div>';
+    hydratePhotos(galleryArea);
+    galleryArea.querySelectorAll('[data-gallery-caption]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const item = draft.gallery.find((entry) => entry.id === input.dataset.galleryCaption);
+        if (item) item.caption = input.value.slice(0, 120);
+      });
+    });
+    galleryArea.querySelectorAll('[data-gallery-remove]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const item = draft.gallery.find((entry) => entry.id === button.dataset.galleryRemove);
+        if (item) {
+          if (item.local) delPhoto(item.id);
+          draft.gallery = draft.gallery.filter((entry) => entry.id !== item.id);
+          renderGalleryArea();
+        }
+      });
+    });
+  }
+
+  galleryArea.addEventListener('click', (event) => {
+    if (event.target.closest('[data-gallery-add]')) galleryInput.click();
+  });
+  wrap.querySelector('[data-gallery-add]').addEventListener('click', () => galleryInput.click());
+  galleryInput.addEventListener('change', async () => {
+    const files = Array.from(galleryInput.files || []);
+    galleryInput.value = '';
+    for (const file of files) {
+      if (draft.gallery.length >= 6) {
+        toast('Максимум 6 дополнительных фото');
+        break;
+      }
+      if (!file.type || (!file.type.startsWith('image/') && !file.type.startsWith('video/'))) continue;
+      try {
+        const id = uid();
+        const isVideo = file.type.startsWith('video/');
+        if (isVideo && file.size > 40 * 1024 * 1024) {
+          toast('Видео слишком большое (макс. 40 МБ)');
+          continue;
+        }
+        const data = isVideo ? await blobToDataUrl(file) : await compressImage(file, 1400, 0.82);
+        let duration = 0;
+        if (isVideo) {
+          duration = await new Promise((resolve) => {
+            const video = document.createElement('video');
+            video.preload = 'metadata';
+            video.onloadedmetadata = () => resolve(video.duration || 0);
+            video.onerror = () => resolve(0);
+            video.src = data;
+          });
+          if (duration > 60) {
+            toast('Видео длиннее 60 секунд');
+            continue;
+          }
+        }
+        await putPhoto(id, data);
+        draft.gallery.push({
+          id,
+          kind: isVideo ? 'video' : 'photo',
+          url: '',
+          thumb: '',
+          enc: false,
+          local: true,
+          caption: '',
+          mime: file.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+          duration: Math.round(duration),
+          preview: data,
+          updatedAt: Date.now(),
+        });
+      } catch (error) {}
+    }
+    renderGalleryArea();
+  });
+
+  renderGalleryArea();
+
   wrap.querySelector('[data-moods]').addEventListener('click', (event) => {
     const button = event.target.closest('[data-mood]');
     if (!button) return;
@@ -3351,6 +3833,11 @@ function openMemorySheet(memory) {
       title,
       text,
       music: String(data.get('music') || '').trim().slice(0, 120),
+      photoCaption: String(data.get('photoCaption') || '').trim().slice(0, 120),
+      gallery: draft.gallery.map((item) => {
+        const { preview, ...rest } = item;
+        return { ...rest, updatedAt: Number(rest.updatedAt) || Date.now() };
+      }),
       mood: draft.mood,
       photo: hasPhoto,
       photoUrl: hasPhoto ? (draft.photoData ? '' : (memory && memory.photoUrl) || '') : '',
@@ -3439,7 +3926,16 @@ function openMemoryDetail(memory) {
     '<h2>', esc(memory.title), '</h2>',
     '<p class="detail-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', '</p>',
     photoTag(memory, 'detail-photo', true),
+    memory.photoCaption ? '<p class="photo-caption">' + esc(memory.photoCaption) + '</p>' : '',
     memory.text ? '<p class="detail-text">' + esc(memory.text) + '</p>' : '',
+    (memory.gallery || []).length
+      ? '<div class="memory-gallery">' + memory.gallery.map((item) => j(
+          '<figure class="gallery-card">',
+          galleryPhotoTag(item, 'gallery-photo', true),
+          item.caption ? '<figcaption>' + esc(item.caption) + '</figcaption>' : '',
+          '</figure>'
+        )).join('') + '</div>'
+      : '',
     musicMarkup(memory.music),
     '<div class="reactions" data-reaction-box>', reactionButtonsMarkup(memory), '</div>',
     '<div class="sheet-actions">',
@@ -3578,6 +4074,14 @@ async function printBook() {
         if (data) src = data;
       }
       if (src) parts.push('<img class="print-photo" src="', esc(src), '" alt="">');
+      if (memory.photoCaption) parts.push('<p class="print-caption">', esc(memory.photoCaption), '</p>');
+      for (const item of memory.gallery || []) {
+        if (!item || item.kind !== 'photo') continue;
+        let gallerySrc = item.enc && item.url ? await decryptPhotoUrl(item.url) : item.url || '';
+        if (!gallerySrc && item.local) gallerySrc = (await getPhoto(item.id)) || '';
+        if (gallerySrc) parts.push('<img class="print-photo" src="', esc(gallerySrc), '" alt="">');
+        if (item.caption) parts.push('<p class="print-caption">', esc(item.caption), '</p>');
+      }
       if (memory.text) parts.push('<p class="print-text">', esc(memory.text), '</p>');
     }
     parts.push('</section>');
@@ -4048,7 +4552,11 @@ function fromPayload(payload) {
     checkins,
     poops,
     wishes: normalizeEntities(payload.wishes),
-    memories: normalizeEntities(payload.memories),
+    memories: normalizeEntities(payload.memories).map((item) => ({
+      ...item,
+      gallery: normalizeGallery(item.gallery),
+      photoCaption: String(item.photoCaption || '').slice(0, 120),
+    })),
     dates: normalizeEntities(payload.dates),
     plans: normalizeEntities(payload.plans),
     messages: normalizeEntities(payload.messages),
@@ -4996,6 +5504,7 @@ function wire() {
     else await enablePush();
   });
 
+  on('#year-btn', 'click', openYearRecap);
   on('#update-btn', 'click', forceAppUpdate);
   on('#chat-theme-btn', 'click', openChatThemeSheet);
   on('#chat-emoji-btn', 'click', () => openChatPanel('emoji'));

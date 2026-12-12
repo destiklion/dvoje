@@ -2221,3 +2221,27 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 
 .chat-presence { font-size: 11px; color: var(--muted); margin: -2px 0 6px; }
 .chat-presence[hidden] { display: none; }
+
+.photo-caption { font-size: 12.5px; color: var(--muted); margin: 8px 0 2px; font-style: italic; }
+.memory-gallery { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.gallery-card { margin: 0; background: var(--field); border-radius: 14px; overflow: hidden; }
+.gallery-photo { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.gallery-card figcaption { padding: 6px 8px 8px; font-size: 11px; color: var(--muted); }
+.gallery-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.gallery-edit-item { position: relative; background: var(--field); border-radius: 12px; padding: 6px; }
+.gallery-edit-photo img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; }
+.gallery-edit-item input { margin-top: 5px; font-size: 12px; }
+.gallery-edit-item .photo-remove { position: absolute; top: 2px; right: 2px; }
+.photo-pick.small { margin-top: 8px; padding: 10px; font-size: 12px; }
+
+.gallery-edit-photo video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; }
+.gallery-card video { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+
+.gallery-edit-photo video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; }
+.gallery-card video { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+
+.chat-video { display: block; width: 100%; max-width: 320px; max-height: 380px; border-radius: 14px; background: #000; }
+
+.year-preview { width: 100%; border-radius: 18px; display: block; margin: 8px 0 12px; }
+
+.print-caption { font-size: 9pt; color: #8a6473; margin: 4px 0 8px; font-style: italic; }
