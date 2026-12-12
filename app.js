@@ -5584,6 +5584,7 @@ function resetAll() {
       localStorage.removeItem(STORE);
       localStorage.removeItem(LOCK_KEY);
       localStorage.removeItem(LOCK_REMEMBER_KEY);
+      localStorage.removeItem('dvoje.onboarded');
       lockConfig = null;
       location.replace(location.pathname);
     },
