@@ -2894,6 +2894,23 @@ function openChatMessageActions(message) {
   }
 }
 
+async function forceAppUpdate() {
+  if (!navigator.onLine) {
+    toast('Нужен интернет для обновления');
+    return;
+  }
+  toast('Обновляем приложение…');
+  try {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(registrations.map((registration) => registration.unregister()));
+  } catch (error) {}
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((key) => caches.delete(key)));
+  } catch (error) {}
+  window.location.reload();
+}
+
 function openChatThemeSheet() {
   const wrap = document.createElement('div');
   wrap.innerHTML = j(
@@ -4821,6 +4838,7 @@ function wire() {
     else await enablePush();
   });
 
+  on('#update-btn', 'click', forceAppUpdate);
   on('#chat-theme-btn', 'click', openChatThemeSheet);
   on('#chat-emoji-btn', 'click', () => openChatPanel('emoji'));
   on('#chat-sticker-btn', 'click', () => openChatPanel('stickers'));
@@ -4926,8 +4944,18 @@ setInterval(() => {
 }, 60000);
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  window.addEventListener('load', async () => {
+    try {
+      const registration = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      registration.update().catch(() => {});
+      setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+    } catch (error) {}
+  });
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
   });
   navigator.serviceWorker.addEventListener('message', (event) => {
     const data = event.data || {};
