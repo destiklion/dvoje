@@ -1974,9 +1974,8 @@ function openPlacesMap() {
   setTimeout(() => map.invalidateSize(), 200);
 }
 
-function openRelationshipStats() {
-  ensureCheckinLog();
-  const log = state.checkinLog || [];
+function relationshipStatsFor(entries) {
+  const log = entries || [];
   const dates = new Set(log.map((entry) => entry.date));
   const cursor = startOfDay(new Date());
   if (!dates.has(iso(cursor))) cursor.setDate(cursor.getDate() - 1);
@@ -1985,9 +1984,10 @@ function openRelationshipStats() {
     streak += 1;
     cursor.setDate(cursor.getDate() - 1);
   }
-
+  const counts = {};
   const months = {};
   for (const entry of log) {
+    counts[entry.mood] = (counts[entry.mood] || 0) + 1;
     const key = String(entry.date).slice(0, 7);
     months[key] = (months[key] || 0) + moodScore(entry.mood);
   }
@@ -1999,48 +1999,50 @@ function openRelationshipStats() {
       warmMonth = key;
     }
   }
-  if (!warmMonth) {
-    const byMonth = {};
-    for (const memory of state.memories.filter((item) => !item.deleted)) {
-      const key = String(memory.date).slice(0, 7);
-      byMonth[key] = (byMonth[key] || 0) + 1;
-    }
-    for (const [key, score] of Object.entries(byMonth)) {
-      if (score > warmScore) {
-        warmScore = score;
-        warmMonth = key;
-      }
-    }
-  }
-
-  const counts = {};
-  for (const entry of log) counts[entry.mood] = (counts[entry.mood] || 0) + 1;
-
   const days = [];
   for (let offset = 13; offset >= 0; offset -= 1) {
     const date = startOfDay(new Date());
     date.setDate(date.getDate() - offset);
     const key = iso(date);
-    const score = log.filter((entry) => entry.date === key).reduce((sum, entry) => sum + moodScore(entry.mood), 0);
-    days.push({ key, score, label: String(date.getDate()) });
+    days.push({
+      key,
+      label: String(date.getDate()),
+      score: log.filter((entry) => entry.date === key).reduce((sum, entry) => sum + moodScore(entry.mood), 0),
+    });
   }
-  const maxScore = Math.max(1, ...days.map((day) => day.score));
+  return { total: log.length, streak, warmMonth, counts, days };
+}
 
+function relationshipChart(days) {
+  const maxScore = Math.max(1, ...days.map((day) => day.score));
+  return '<div class="mood-chart">' + days.map((day) =>
+    '<div class="mood-bar" title="' + esc(day.key) + '"><i style="height:' + Math.round((day.score / maxScore) * 100) + '%"></i><small>' + day.label + '</small></div>'
+  ).join('') + '</div>';
+}
+
+function openRelationshipStats() {
+  ensureCheckinLog();
+  const ownLog = (state.checkinLog || []).filter((entry) => entry.device === state.deviceId);
+  const partnerLog = (state.checkinLog || []).filter((entry) => entry.device !== state.deviceId);
+  const own = relationshipStatsFor(ownLog);
+  const partner = relationshipStatsFor(partnerLog);
+  const person = (title, stats) => j(
+    '<div class="stats-person">',
+    '<h3>', esc(title), '</h3>',
+    '<div class="stat-line"><span>Серия чек-инов</span><b>', plural(stats.streak, ['день', 'дня', 'дней']), '</b></div>',
+    '<div class="stat-line"><span>Всего отметок</span><b>', numberFmt.format(stats.total), '</b></div>',
+    '<div class="stat-line"><span>Самый тёплый месяц</span><b>', esc(stats.warmMonth ? monthLabel(stats.warmMonth) : '—'), '</b></div>',
+    relationshipChart(stats.days),
+    '<div class="mood-counts">',
+    CHECKIN_MOODS.map((mood) => '<span>' + mood + ' ' + numberFmt.format(stats.counts[mood] || 0) + '</span>').join(''),
+    '</div></div>'
+  );
   const wrap = document.createElement('div');
   wrap.innerHTML = j(
     '<h2>Статистика отношений</h2>',
-    '<p class="sheet-sub">Настроение и чек-ины за последние дни.</p>',
-    '<div class="stat-line"><span>Серия чек-инов</span><b>', plural(streak, ['день', 'дня', 'дней']), '</b></div>',
-    '<div class="stat-line"><span>Всего отметок</span><b>', numberFmt.format(log.length), '</b></div>',
-    '<div class="stat-line"><span>Самый тёплый месяц</span><b>', esc(warmMonth ? monthLabel(warmMonth) : '—'), '</b></div>',
-    '<div class="mood-chart">',
-    days.map((day) => j(
-      '<div class="mood-bar" title="', esc(day.key), '"><i style="height:', Math.round((day.score / maxScore) * 100), '%"></i><small>', day.label, '</small></div>'
-    )).join(''),
-    '</div>',
-    '<div class="mood-counts">',
-    CHECKIN_MOODS.map((mood) => '<span>' + mood + ' ' + numberFmt.format(counts[mood] || 0) + '</span>').join(''),
-    '</div>',
+    '<p class="sheet-sub">Отдельно у каждого: настроение, серия и тёплый месяц.</p>',
+    person('Ты', own),
+    person(otherName() || 'Партнёр', partner),
     '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
   );
   showSheet(wrap);
@@ -2227,16 +2229,51 @@ function miniMemoryMarkup(memory) {
 }
 
 let feedQuery = '';
+let feedFilters = { favorite: false, mood: '', album: '', month: '' };
+
+function memoryPlaceTitles(memory) {
+  return (state.places || [])
+    .filter((place) => place && !place.deleted && place.memoryId === memory.id)
+    .map((place) => place.title)
+    .join(' ');
+}
+
+function memoryMatchesFilters(memory) {
+  if (feedFilters.favorite && !memory.favorite) return false;
+  if (feedFilters.mood && memory.mood !== feedFilters.mood) return false;
+  if (feedFilters.album && memory.album !== feedFilters.album) return false;
+  if (feedFilters.month && !String(memory.date || '').startsWith(feedFilters.month)) return false;
+  if (feedQuery) {
+    const haystack = [memory.title, memory.text, memory.music, memory.album, memoryPlaceTitles(memory)].join(' ').toLowerCase();
+    if (!haystack.includes(feedQuery)) return false;
+  }
+  return true;
+}
+
+function renderFeedFilters() {
+  const moods = $('#filter-mood');
+  const albums = $('#filter-album');
+  if (!moods || !albums) return;
+  moods.innerHTML = '<option value="">Настроение</option>' + MOODS.map((mood) => '<option value="' + mood + '">' + mood + '</option>').join('');
+  const albumValues = Array.from(new Set(state.memories.filter((m) => !m.deleted && m.album).map((m) => m.album))).sort();
+  albums.innerHTML = '<option value="">Альбом</option>' + albumValues.map((album) => '<option value="' + esc(album) + '">' + esc(album) + '</option>').join('');
+  moods.value = feedFilters.mood;
+  albums.value = feedFilters.album;
+  $('#filter-month').value = feedFilters.month;
+  $('#filter-fav').classList.toggle('is-active', feedFilters.favorite);
+}
 
 function renderFeed() {
   const list = $('#feed-list');
   const empty = $('#feed-empty');
-  const query = feedQuery.trim().toLowerCase();
+  feedQuery = String(feedQuery || '').trim().toLowerCase();
+  renderFeedFilters();
   const memories = state.memories
     .filter((item) => !item.deleted)
-    .filter((item) => !query || (item.title + ' ' + (item.text || '')).toLowerCase().includes(query))
+    .filter(memoryMatchesFilters)
     .sort(sortMemories);
-  $('#feed-sub').textContent = query
+  const filtered = Boolean(feedQuery || feedFilters.favorite || feedFilters.mood || feedFilters.album || feedFilters.month);
+  $('#feed-sub').textContent = filtered
     ? (memories.length ? 'Нашли ' + plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']) : 'Ничего не нашлось')
     : memories.length
       ? plural(memories.length, ['воспоминание', 'воспоминания', 'воспоминаний']) + ' в вашей истории'
@@ -2245,8 +2282,8 @@ function renderFeed() {
   list.hidden = memories.length === 0;
   const emptyText = $('#empty-text');
   const emptyAdd = $('#add-memory-2');
-  if (query) {
-    if (emptyText) emptyText.textContent = 'Ничего не нашлось. Попробуйте другое слово.';
+  if (filtered) {
+    if (emptyText) emptyText.textContent = 'Ничего не нашлось. Попробуйте изменить фильтры.';
     if (emptyAdd) emptyAdd.hidden = true;
   } else {
     if (emptyText) emptyText.textContent = 'Здесь появятся ваши моменты.';
@@ -2271,7 +2308,7 @@ function renderFeed() {
         photo,
         '<span class="memory-body">',
         '<span class="memory-date">', formatMemoryDate(memory.date), memory.mood ? ' · ' + memory.mood : '', (memory.gallery || []).length ? ' · +' + (memory.gallery || []).length + ' ещё' : '', '</span>',
-        '<span class="memory-title">', esc(memory.title), '</span>',
+        '<span class="memory-title">', esc(memory.title), memory.favorite ? '<span class="memory-fav">★</span>' : '', '</span>',
         text,
         safeReactions ? '<span class="memory-reactions">' + safeReactions + '</span>' : '',
         '</span></button>'
@@ -2302,6 +2339,7 @@ function renderDates() {
     );
   }
 
+  renderMonthCalendar();
   const list = $('#dates-list');
   list.innerHTML = upcomingDates()
     .map((item) =>
@@ -2717,6 +2755,7 @@ function openJarSheet() {
 
 let chatPanelMode = '';
 let chatReplyTo = '';
+let chatQuery = '';
 let voiceRecorder = null;
 let voiceStream = null;
 let voiceChunks = [];
@@ -2958,17 +2997,48 @@ function clearChatReply() {
   renderReplyBar();
 }
 
+function renderPinned() {
+  const node = $('#chat-pinned');
+  if (!node) return;
+  const pinned = (state.messages || []).filter((message) => message && !message.deleted && message.pinned).slice(-3).reverse();
+  if (!pinned.length) {
+    node.hidden = true;
+    node.innerHTML = '';
+    return;
+  }
+  node.hidden = false;
+  node.innerHTML = '<div class="chat-pinned-title">📌 Закреплено</div>' + pinned.map((message) => j(
+    '<div class="pinned-item"><span>', esc(chatPreview(message)), '</span><button type="button" data-unpin="', esc(message.id), '" aria-label="Открепить">×</button></div>'
+  )).join('');
+  node.querySelectorAll('[data-unpin]').forEach((button) => {
+    button.addEventListener('click', () => togglePin(button.dataset.unpin));
+  });
+}
+
+function togglePin(messageId) {
+  const message = (state.messages || []).find((item) => item.id === messageId);
+  if (!message) return;
+  message.pinned = !message.pinned;
+  message.updatedAt = Date.now();
+  save();
+  renderChat();
+  scheduleSync(200);
+  toast(message.pinned ? 'Закреплено' : 'Откреплено');
+}
+
 function renderChat(forceScroll) {
   const list = $('#chat-list');
   if (!list) return;
   applyChatTheme();
   renderChatPresence();
+  renderPinned();
   const messages = (state.messages || [])
     .filter((message) => message && !message.deleted && (message.text || ['photo', 'video', 'sticker', 'voice'].includes(message.type)))
+    .filter((message) => !chatQuery || (message.text || chatPreview(message)).toLowerCase().includes(chatQuery))
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
   if (!messages.length) {
     list.dataset.lastId = '';
-    list.innerHTML = '<p class="chat-empty">Пока пусто. Напиши первое сообщение 💌</p>';
+    list.innerHTML = '<p class="chat-empty">' + (chatQuery ? 'Ничего не нашлось.' : 'Пока пусто. Напиши первое сообщение 💌') + '</p>';
     renderChatBadge();
     renderPending();
     renderReplyBar();
@@ -3552,6 +3622,7 @@ function openChatMessageActions(message) {
     '</div>',
     '<div class="chat-edit-actions">',
     '<button class="btn btn-soft small" type="button" data-act="reply">Ответить</button>',
+    '<button class="btn btn-soft small" type="button" data-act="pin">', message.pinned ? 'Открепить' : 'Закрепить', '</button>',
     own && (message.type === 'text' || !message.type) ? '<button class="btn btn-soft small" type="button" data-act="edit">Редактировать</button>' : '',
     own ? '<button class="btn btn-ghost small sheet-danger" type="button" data-act="delete">Удалить</button>' : '',
     '</div>',
@@ -3570,6 +3641,13 @@ function openChatMessageActions(message) {
     replyButton.addEventListener('click', () => {
       closeSheet();
       setChatReply(message.id);
+    });
+  }
+  const pinButton = wrap.querySelector('[data-act="pin"]');
+  if (pinButton) {
+    pinButton.addEventListener('click', () => {
+      closeSheet();
+      togglePin(message.id);
     });
   }
   const editButton = wrap.querySelector('[data-act="edit"]');
@@ -3915,6 +3993,8 @@ function openMemorySheet(memory) {
     memory ? esc(memory.text) : '', '</textarea></label>',
     '<label class="field"><span>Песня (необязательно)</span>',
     '<input name="music" maxlength="120" placeholder="Название или ссылка" value="', memory ? esc(memory.music || '') : '', '"></label>',
+    '<label class="field"><span>Альбом (необязательно)</span>',
+    '<input name="album" maxlength="40" placeholder="Например, Лето 2026" value="', memory ? esc(memory.album || '') : '', '"></label>',
     '<label class="field"><span>Капсула времени (необязательно)</span>',
     '<input name="openAt" type="date" value="', memory && memory.openAt ? esc(memory.openAt) : '', '"></label>',
     '<p class="micro">Если выбрать дату в будущем, воспоминание будет закрыто до неё.</p>',
@@ -4150,6 +4230,7 @@ function openMemorySheet(memory) {
       title,
       text,
       music: String(data.get('music') || '').trim().slice(0, 120),
+      album: String(data.get('album') || '').trim().slice(0, 40),
       photoCaption: String(data.get('photoCaption') || '').trim().slice(0, 120),
       gallery: draft.gallery.map((item) => {
         const { preview, ...rest } = item;
@@ -4256,6 +4337,7 @@ function openMemoryDetail(memory) {
     musicMarkup(memory.music),
     '<div class="reactions" data-reaction-box>', reactionButtonsMarkup(memory), '</div>',
     '<div class="sheet-actions">',
+    '<button class="btn btn-soft" type="button" data-fav>', memory.favorite ? '★ В избранном' : '☆ В избранное', '</button>',
     '<button class="btn btn-primary" type="button" data-edit>Редактировать</button>',
     '<button class="btn btn-ghost sheet-danger" type="button" data-delete>Удалить</button>',
     '</div>',
@@ -4278,6 +4360,19 @@ function openMemoryDetail(memory) {
       reactionBox.innerHTML = reactionButtonsMarkup(target);
       renderFeed();
       renderHome();
+    });
+  }
+  const favButton = wrap.querySelector('[data-fav]');
+  if (favButton) {
+    favButton.addEventListener('click', () => {
+      const target = state.memories.find((item) => item.id === memory.id);
+      if (!target) return;
+      target.favorite = !target.favorite;
+      target.updatedAt = Date.now();
+      save();
+      closeSheet();
+      renderAll();
+      toast(target.favorite ? 'Добавлено в избранное' : 'Убрано из избранного');
     });
   }
   wrap.querySelector('[data-edit]').addEventListener('click', () => openMemorySheet(memory));
@@ -4318,6 +4413,54 @@ function icsDate(date) {
   return String(date.getFullYear()) + pad(date.getMonth() + 1) + pad(date.getDate());
 }
 
+let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+
+function renderMonthCalendar() {
+  const title = $('#month-title');
+  const grid = $('#month-grid');
+  if (!title || !grid) return;
+  const year = calendarMonth.getFullYear();
+  const month = calendarMonth.getMonth();
+  title.textContent = calendarMonth.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+  const events = {};
+  const add = (date, titleValue, kind) => {
+    const key = iso(date);
+    if (!events[key]) events[key] = [];
+    events[key].push({ title: titleValue, kind });
+  };
+  for (const item of state.dates || []) {
+    if (!item || item.deleted) continue;
+    const base = parseISO(item.date);
+    if (item.yearly) {
+      if (year >= base.getFullYear()) add(new Date(year, base.getMonth(), base.getDate()), item.title, 'date');
+    } else if (base.getFullYear() === year && base.getMonth() === month) {
+      add(base, item.title, 'date');
+    }
+  }
+  for (const plan of state.plans || []) {
+    if (!plan || plan.deleted || !plan.date) continue;
+    const date = parseISO(plan.date);
+    if (date.getFullYear() === year && date.getMonth() === month) add(date, plan.text, 'plan');
+  }
+  const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  const first = new Date(year, month, 1);
+  const offset = (first.getDay() + 6) % 7;
+  const total = new Date(year, month + 1, 0).getDate();
+  let html = weekdays.map((day) => '<div class="month-dow">' + day + '</div>').join('');
+  for (let i = 0; i < offset; i += 1) html += '<div class="month-day empty"></div>';
+  const todayKey = iso();
+  for (let day = 1; day <= total; day += 1) {
+    const date = new Date(year, month, day);
+    const key = iso(date);
+    const dayEvents = events[key] || [];
+    html += '<div class="month-day ' + (dayEvents.length ? 'has-events ' : '') + (key === todayKey ? 'today' : '') + '">' +
+      '<b>' + day + '</b>' +
+      dayEvents.slice(0, 2).map((event) => '<span class="month-event">' + (event.kind === 'plan' ? '• ' : '') + esc(event.title) + '</span>').join('') +
+      '</div>';
+  }
+  grid.innerHTML = html;
+}
+
 function downloadCalendar() {
   const lines = [
     'BEGIN:VCALENDAR',
@@ -4344,6 +4487,10 @@ function downloadCalendar() {
   }
   for (const item of upcomingDates()) {
     addEvent('date-' + item.id, item.date, item.title, Boolean(item.yearly));
+  }
+  for (const plan of state.plans || []) {
+    if (!plan || plan.deleted || plan.done || !plan.date) continue;
+    addEvent('plan-' + plan.id, parseISO(plan.date), 'План: ' + plan.text, false);
   }
   lines.push('END:VCALENDAR');
   const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
@@ -5644,6 +5791,14 @@ function wire() {
 
   $('#add-date').addEventListener('click', () => openDateSheet(null));
   $('#add-date-2').addEventListener('click', () => openDateSheet(null));
+  on('#month-prev', 'click', () => {
+    calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1);
+    renderMonthCalendar();
+  });
+  on('#month-next', 'click', () => {
+    calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1);
+    renderMonthCalendar();
+  });
 
   $('#anniversary').addEventListener('click', openAnniversarySheet);
 
@@ -5761,6 +5916,29 @@ function wire() {
     feedQuery = event.target.value || '';
     renderFeed();
   });
+  on('#filter-fav', 'click', () => {
+    feedFilters.favorite = !feedFilters.favorite;
+    renderFeed();
+  });
+  on('#filter-mood', 'change', (event) => {
+    feedFilters.mood = event.target.value;
+    renderFeed();
+  });
+  on('#filter-album', 'change', (event) => {
+    feedFilters.album = event.target.value;
+    renderFeed();
+  });
+  on('#filter-month', 'change', (event) => {
+    feedFilters.month = event.target.value;
+    renderFeed();
+  });
+  on('#filter-clear', 'click', () => {
+    feedFilters = { favorite: false, mood: '', album: '', month: '' };
+    feedQuery = '';
+    const search = $('#feed-search');
+    if (search) search.value = '';
+    renderFeed();
+  });
 
   on('#calendar-btn', 'click', downloadCalendar);
 
@@ -5839,6 +6017,30 @@ function wire() {
 
   on('#year-btn', 'click', openYearRecap);
   on('#update-btn', 'click', forceAppUpdate);
+  on('#chat-search-btn', 'click', () => {
+    const bar = $('#chat-search-bar');
+    if (!bar) return;
+    const opening = bar.hidden;
+    bar.hidden = !opening;
+    if (opening) $('#chat-search-input').focus();
+    else {
+      chatQuery = '';
+      $('#chat-search-input').value = '';
+      renderChat();
+    }
+  });
+  on('#chat-search-close', 'click', () => {
+    chatQuery = '';
+    const input = $('#chat-search-input');
+    if (input) input.value = '';
+    const bar = $('#chat-search-bar');
+    if (bar) bar.hidden = true;
+    renderChat();
+  });
+  on('#chat-search-input', 'input', (event) => {
+    chatQuery = (event.target.value || '').trim().toLowerCase();
+    renderChat();
+  });
   on('#chat-theme-btn', 'click', openChatThemeSheet);
   on('#chat-emoji-btn', 'click', () => openChatPanel('emoji'));
   on('#chat-sticker-btn', 'click', () => openChatPanel('stickers'));
@@ -5846,10 +6048,10 @@ function wire() {
     closeChatPanel();
     $('#chat-photo-input').click();
   });
-  $('#chat-photo-input').addEventListener('change', (event) => {
-    const file = event.target.files && event.target.files[0];
+  $('#chat-photo-input').addEventListener('change', async (event) => {
+    const files = Array.from(event.target.files || []);
     event.target.value = '';
-    sendChatPhoto(file);
+    for (const file of files) await sendChatPhoto(file);
   });
   const voiceBtn = $('#chat-voice-btn');
   if (voiceBtn) {

@@ -16,6 +16,8 @@
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="vendor/MarkerCluster.css">
+<link rel="stylesheet" href="vendor/MarkerCluster.Default.css">
 <script>
   try {
     var raw = localStorage.getItem('dvoje.v1');
@@ -266,7 +268,14 @@
       <p class="view-sub" id="feed-sub"></p>
       <div class="search-wrap">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="feed-search" type="search" placeholder="Поиск по воспоминаниям" autocomplete="off" aria-label="Поиск по воспоминаниям">
+        <input id="feed-search" type="search" placeholder="Поиск по тексту, месту, альбому" autocomplete="off" aria-label="Поиск по воспоминаниям">
+      </div>
+      <div class="feed-filters">
+        <button class="filter-chip" id="filter-fav" type="button">★ Избранное</button>
+        <select id="filter-mood" aria-label="Настроение"><option value="">Настроение</option></select>
+        <select id="filter-album" aria-label="Альбом"><option value="">Альбом</option></select>
+        <input id="filter-month" type="month" aria-label="Месяц">
+        <button class="filter-chip" id="filter-clear" type="button">Сбросить</button>
       </div>
       <div id="feed-list" class="feed"></div>
       <div id="feed-empty" class="empty" hidden>
@@ -284,6 +293,14 @@
         </button>
       </div>
       <p class="view-sub">Самое важное — всегда на виду.</p>
+      <div class="month-calendar">
+        <div class="month-head">
+          <button type="button" id="month-prev" aria-label="Предыдущий месяц">‹</button>
+          <b id="month-title"></b>
+          <button type="button" id="month-next" aria-label="Следующий месяц">›</button>
+        </div>
+        <div class="month-grid" id="month-grid"></div>
+      </div>
       <div id="anniversary" class="anniversary-card"></div>
       <div id="dates-list" class="date-list"></div>
       <button class="btn btn-soft calendar-btn" id="calendar-btn" type="button">Добавить даты в календарь</button>
@@ -293,11 +310,19 @@
     <section class="view" id="view-chat" data-view="chat" hidden>
       <div class="view-head">
         <h1>Чат</h1>
-        <button class="link" id="chat-theme-btn" type="button">🎨 тема</button>
+        <div class="chat-head-actions">
+          <button class="link" id="chat-search-btn" type="button">🔍</button>
+          <button class="link" id="chat-theme-btn" type="button">🎨</button>
+        </div>
       </div>
       <p class="view-sub">Только вы двое. Сообщения шифруются в облаке.</p>
       <p class="chat-presence" id="chat-presence" hidden></p>
       <span class="chat-pending" id="chat-pending" hidden></span>
+      <div class="chat-search-bar" id="chat-search-bar" hidden>
+        <input id="chat-search-input" type="search" placeholder="Поиск по сообщениям" autocomplete="off">
+        <button type="button" id="chat-search-close" aria-label="Закрыть поиск">×</button>
+      </div>
+      <div class="chat-pinned" id="chat-pinned" hidden></div>
       <div class="chat-list" id="chat-list"></div>
       <div class="chat-reply-bar" id="chat-reply-bar" hidden>
         <div class="chat-reply-info"><b id="chat-reply-name"></b><span id="chat-reply-text"></span></div>
@@ -314,7 +339,7 @@
         <button type="button" id="chat-sticker-btn" aria-label="Стикеры">🐰</button>
         <button type="button" id="chat-voice-btn" aria-label="Голосовое">🎤</button>
         <button type="button" id="chat-photo-btn" aria-label="Фото">📷</button>
-        <input id="chat-photo-input" type="file" accept="image/*,video/*" hidden>
+        <input id="chat-photo-input" type="file" accept="image/*,video/*" multiple hidden>
       </div>
       <div class="chat-panel" id="chat-panel" hidden></div>
       <form class="chat-form" id="chat-form">
@@ -547,6 +572,7 @@ grant execute on function public.couple_push(text, jsonb, bigint) to anon;
 </template>
 
 <script src="vendor/leaflet.js"></script>
+<script src="vendor/leaflet.markercluster.js"></script>
 <script src="app.js" type="module"></script>
 </body>
 </html>

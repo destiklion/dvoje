@@ -2286,3 +2286,43 @@ li.done .plan-text { color: var(--muted); text-decoration: line-through; }
 .place-row button { color: var(--muted); }
 
 #plan-date { flex: 0 0 118px; font-size: 11px; }
+
+.chat-head-actions { display: flex; gap: 10px; }
+.chat-search-bar { display: flex; gap: 8px; margin: 4px 0 6px; }
+.chat-search-bar input { flex: 1; min-width: 0; height: 40px; }
+.chat-search-bar button { font-size: 22px; color: var(--muted); }
+.chat-search-bar[hidden] { display: none; }
+.chat-pinned { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 8px 10px; margin-bottom: 8px; }
+.chat-pinned[hidden] { display: none; }
+.chat-pinned-title { font-size: 11px; color: var(--accent); margin-bottom: 5px; font-weight: 600; }
+.pinned-item { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: 12px; color: var(--muted); }
+.pinned-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pinned-item button { color: var(--muted); }
+
+.stats-person { padding: 10px 0 14px; border-bottom: 1px solid var(--line); }
+.stats-person:last-of-type { border-bottom: none; }
+.stats-person h3 { font-size: 16px; margin: 0 0 4px; color: var(--accent); }
+
+.feed-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.feed-filters select, .feed-filters input {
+  height: 34px; padding: 0 9px; border-radius: 999px; font-size: 11px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--ink); min-width: 0;
+}
+.feed-filters select { max-width: 130px; }
+.feed-filters input[type=month] { max-width: 135px; }
+.filter-chip { height: 34px; padding: 0 11px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.filter-chip.is-active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.memory-fav { color: var(--accent); font-size: 12px; margin-left: 6px; }
+
+.month-calendar { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 12px; margin: 10px 0 14px; }
+.month-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 4px 8px; }
+.month-head b { font-size: 15px; }
+.month-head button { font-size: 24px; color: var(--accent); padding: 0 8px; }
+.month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.month-dow { text-align: center; font-size: 9px; color: var(--muted); padding: 3px 0 5px; text-transform: uppercase; }
+.month-day { min-height: 44px; border-radius: 8px; padding: 3px 2px; font-size: 10px; color: var(--muted); background: transparent; overflow: hidden; }
+.month-day.has-events { background: var(--field); }
+.month-day.today { outline: 1.5px solid var(--accent); }
+.month-day b { display: block; font-size: 10px; color: var(--ink); text-align: center; margin-bottom: 2px; }
+.month-event { display: block; font-size: 8px; line-height: 1.15; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.month-day.empty { background: transparent; }
