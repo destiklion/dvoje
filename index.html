@@ -294,7 +294,7 @@
       </div>
       <div id="feed-list" class="feed"></div>
       <div id="feed-empty" class="empty" hidden>
-        <div class="empty-heart" aria-hidden="true">♥</div>
+        <img class="empty-illustration" src="illustrations/empty-memories.svg" alt="">
         <p id="empty-text">Здесь появятся ваши моменты.</p>
         <button class="btn btn-soft" type="button" id="add-memory-2">Добавить первое воспоминание</button>
       </div>
@@ -326,6 +326,7 @@
       <div class="view-head">
         <h1>Чат</h1>
         <div class="chat-head-actions">
+          <button class="link" id="chat-gallery-btn" type="button">🖼</button>
           <button class="link" id="chat-search-btn" type="button">🔍</button>
           <button class="link" id="chat-theme-btn" type="button">🎨</button>
         </div>
@@ -367,6 +368,7 @@
     <section class="view" id="view-us" data-view="us" hidden>
       <div class="view-head"><h1>Ещё</h1></div>
       <p class="view-sub" id="us-sub"></p>
+      <div class="version-warning" id="version-warning" hidden></div>
 
       <div class="stats" id="stats"></div>
 

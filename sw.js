@@ -1,4 +1,4 @@
-const CACHE = 'dvoje-v46';
+const CACHE = 'dvoje-v47';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,9 @@ const ASSETS = [
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './illustrations/empty-memories.svg',
+  './illustrations/empty-chat.svg',
+  './illustrations/empty-albums.svg',
   './vendor/leaflet.js',
   './vendor/leaflet.css',
   './vendor/leaflet.markercluster.js',

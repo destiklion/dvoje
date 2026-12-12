@@ -1,5 +1,6 @@
 const STORE = 'dvoje.v1';
 const APP_VERSION = '2026.12.12';
+const APP_BUILD = 47;
 const VAPID_PUBLIC_KEY = 'BKG0UDeR4GWKFrMBN8HNb_w41up7RF8GP1M_4UDbTdXEu2WEFVcLTAzPqtPYg9iUFC1c-8R2lHFES1s69d5df_4';
 const PUSH_FLAG = 'dvoje.push';
 
@@ -342,6 +343,7 @@ function blankState() {
     checkinLog: [],
     places: [],
     lastRead: {},
+    versions: {},
     dates: [],
     plans: [],
     day: { date: '', compliment: 0 },
@@ -370,6 +372,17 @@ function normalizeDeviceCounts(raw) {
   for (const key of Object.keys(raw)) {
     const value = Math.max(0, Number(raw[key]) || 0);
     if (value) out[key] = value;
+  }
+  return out;
+}
+
+function normalizeVersions(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const key of Object.keys(raw)) {
+    const entry = raw[key];
+    if (!entry || typeof entry !== 'object') continue;
+    out[key] = { build: Number(entry.build) || 0, at: Number(entry.at) || 0 };
   }
   return out;
 }
@@ -503,6 +516,7 @@ function normalize(raw) {
     checkinLog: normalizeEntities(raw.checkinLog),
     places: normalizeEntities(raw.places),
     lastRead: normalizeTimestamps(raw.lastRead),
+    versions: normalizeVersions(raw.versions),
     day: { ...base.day, ...(raw.day || {}) },
     sync: { ...base.sync, ...(raw.sync || {}) },
   };
@@ -1907,6 +1921,8 @@ function openPlacesMap() {
     '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
   );
   showSheet(wrap);
+  const mapSheet = wrap.closest('.sheet');
+  if (mapSheet) mapSheet.classList.add('map-sheet');
   wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
   const map = L.map('places-map', { zoomControl: true }).setView([50.4501, 30.5234], 10);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -2552,7 +2568,7 @@ function openAlbumsSheet() {
           '<span class="album-body"><b>', esc(album.name), '</b><small>', plural(album.count, ['момент', 'момента', 'моментов']), '</small></span>',
           '</button>'
         )).join('')
-      : '<p class="jar-empty">Пока нет альбомов. Добавьте альбом при создании воспоминания.</p>',
+      : '<img class="empty-illustration" src="illustrations/empty-albums.svg" alt=""><p class="jar-empty">Пока нет альбомов. Добавьте альбом при создании воспоминания.</p>',
     '</div>',
     '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
   );
@@ -2854,6 +2870,29 @@ function reactionButtonsMarkup(memory) {
   ).join('');
 }
 
+function renderVersionWarning() {
+  const node = $('#version-warning');
+  if (!node) return;
+  const partnerLastSeen = Object.entries(state.lastSeen || {}).filter(([device, at]) => device !== state.deviceId && Number(at) > 0);
+  const partnerVersions = Object.entries(state.versions || {}).filter(([device, entry]) => device !== state.deviceId && entry && Number(entry.build) > 0);
+  const latest = partnerVersions.sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))[0];
+  if (!partnerLastSeen.length && !latest) {
+    node.hidden = true;
+    return;
+  }
+  if (!latest) {
+    node.hidden = false;
+    node.textContent = 'Не удалось определить версию у партнёра. Попросите обновить приложение до последней.';
+    return;
+  }
+  if (Number(latest[1].build) < APP_BUILD) {
+    node.hidden = false;
+    node.textContent = 'У партнёра старая версия приложения. Новые фото, видео и сообщения могут не открываться — попросите обновить.';
+    return;
+  }
+  node.hidden = true;
+}
+
 function renderUs() {
   const days = daysTogether();
   const weeks = Math.floor(days / 7);
@@ -2929,6 +2968,7 @@ function renderUs() {
   }
   const versionNode = $('#app-version');
   if (versionNode) versionNode.textContent = 'Версия ' + APP_VERSION;
+  renderVersionWarning();
   renderSummary();
   renderSync();
   renderWishes();
@@ -3195,6 +3235,8 @@ function touchPresence() {
   if (now - (Number(state.lastSeen && state.lastSeen[state.deviceId]) || 0) < 90000) return;
   if (!state.lastSeen) state.lastSeen = {};
   state.lastSeen[state.deviceId] = now;
+  if (!state.versions) state.versions = {};
+  state.versions[state.deviceId] = { build: APP_BUILD, at: now };
   saveQuiet();
   dirty = true;
   scheduleSync(300);
@@ -3411,7 +3453,7 @@ function renderChat(forceScroll) {
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
   if (!messages.length) {
     list.dataset.lastId = '';
-    list.innerHTML = '<p class="chat-empty">' + (chatQuery ? 'Ничего не нашлось.' : 'Пока пусто. Напиши первое сообщение 💌') + '</p>';
+    list.innerHTML = '<img class="empty-illustration" src="illustrations/empty-chat.svg" alt="">' + '<p class="chat-empty">' + (chatQuery ? 'Ничего не нашлось.' : 'Пока пусто. Напиши первое сообщение 💌') + '</p>';
     renderChatBadge();
     renderPending();
     renderReplyBar();
@@ -4250,6 +4292,31 @@ async function forceAppUpdate() {
     await Promise.all(keys.map((key) => caches.delete(key)));
   } catch (error) {}
   window.location.reload();
+}
+
+function openChatMediaGallery() {
+  const media = (state.messages || []).filter((message) => message && !message.deleted && (message.type === 'photo' || message.type === 'video'));
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Медиа в чате</h2>',
+    '<p class="sheet-sub">Все фото и видео диалога.</p>',
+    media.length
+      ? '<div class="chat-gallery-grid">' + media.map((message) => {
+          const inner = message.type === 'video'
+            ? (message.videoUrl
+              ? (message.videoEnc
+                ? '<video controls playsinline preload="metadata" data-enc-video="' + esc(message.videoUrl) + '" data-mime="' + esc(message.mime || 'video/mp4') + '"></video>'
+                : '<video controls playsinline preload="metadata" src="' + esc(message.videoUrl) + '"></video>')
+              : '<video controls playsinline preload="metadata" data-local-video="' + esc(message.id) + '"></video>')
+            : photoTag(message, '', false);
+          return '<div class="chat-gallery-item">' + inner + '</div>';
+        }).join('') + '</div>'
+      : '<img class="empty-illustration" src="illustrations/empty-chat.svg" alt=""><p class="jar-empty">Пока нет фото и видео.</p>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  hydratePhotos(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
 }
 
 function openChatThemeSheet() {
@@ -5456,6 +5523,7 @@ function payloadOf(source) {
     checkinLog: (source.checkinLog || []).map((item) => ({ ...item })),
     places: (source.places || []).map((item) => ({ ...item })),
     lastRead: source.lastRead || {},
+    versions: source.versions || {},
     jar: {
       goal: Number(source.jar && source.jar.goal) || 0,
       goalUpdatedAt: Number(source.jar && source.jar.goalUpdatedAt) || 0,
@@ -5524,6 +5592,7 @@ function fromPayload(payload) {
     checkinLog: normalizeEntities(payload.checkinLog),
     places: normalizeEntities(payload.places),
     lastRead: normalizeTimestamps(payload.lastRead),
+    versions: normalizeVersions(payload.versions),
   };
 }
 
@@ -5548,6 +5617,21 @@ function mergePoops(localPoops, remotePoops) {
       const prev = out[device];
       if (!prev || startedAt > prev.startedAt || (startedAt === prev.startedAt && count > prev.count)) {
         out[device] = { count, startedAt };
+      }
+    }
+  }
+  return out;
+}
+
+function mergeVersions(localVersions, remoteVersions) {
+  const out = {};
+  for (const source of [localVersions || {}, remoteVersions || {}]) {
+    for (const device of Object.keys(source)) {
+      const entry = source[device];
+      if (!entry || typeof entry !== 'object') continue;
+      const prev = out[device];
+      if (!prev || (Number(entry.at) || 0) > (Number(prev.at) || 0)) {
+        out[device] = { build: Number(entry.build) || 0, at: Number(entry.at) || 0 };
       }
     }
   }
@@ -5646,6 +5730,7 @@ function mergeStates(local, remote) {
     checkinLog: mergeEntities(local.checkinLog, remote.checkinLog),
     places: mergeEntities(local.places, remote.places),
     lastRead: mergeDeviceCounts(local.lastRead, remote.lastRead),
+    versions: mergeVersions(local.versions, remote.versions),
   };
 }
 
@@ -5672,6 +5757,7 @@ function applyMerged(merged) {
   state.checkinLog = merged.checkinLog || [];
   state.places = merged.places || [];
   state.lastRead = merged.lastRead || {};
+  state.versions = merged.versions || {};
   saveQuiet();
   renderAll();
   applyingRemote = false;
@@ -6602,6 +6688,7 @@ function wire() {
     chatQuery = (event.target.value || '').trim().toLowerCase();
     renderChat();
   });
+  on('#chat-gallery-btn', 'click', openChatMediaGallery);
   on('#chat-theme-btn', 'click', openChatThemeSheet);
   on('#chat-emoji-btn', 'click', () => openChatPanel('emoji'));
   on('#chat-sticker-btn', 'click', () => openChatPanel('stickers'));
