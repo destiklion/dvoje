@@ -5474,45 +5474,203 @@ function bumpCounter(key, button) {
   if (navigator.vibrate) navigator.vibrate(8);
 }
 
+/* ---------------- old photo migration ---------------- */
+
+function oldPlaintextPhotoItems() {
+  const items = [];
+  for (const memory of state.memories || []) {
+    if (!memory || memory.deleted || !memory.photoUrl || memory.photoEnc) continue;
+    if (String(memory.photoUrl).endsWith('.enc')) continue;
+    items.push({ item: memory, kind: 'memory' });
+  }
+  for (const message of state.messages || []) {
+    if (!message || message.deleted || message.type !== 'photo' || !message.photoUrl || message.photoEnc) continue;
+    if (String(message.photoUrl).endsWith('.enc')) continue;
+    items.push({ item: message, kind: 'message' });
+  }
+  return items;
+}
+
+async function migrateOldPhotos() {
+  if (!state.sync.enabled) {
+    toast('Сначала подключите синхронизацию');
+    return;
+  }
+  const old = oldPlaintextPhotoItems();
+  if (!old.length) {
+    toast('Старых незашифрованных фото нет');
+    return;
+  }
+  confirmSheet({
+    title: 'Зашифровать старые фото?',
+    text: 'Будет зашифровано ' + old.length + ' фото. Старые открытые файлы удалятся после успешной загрузки. Это может занять минуту.',
+    confirmLabel: 'Зашифровать',
+    onConfirm: async () => {
+      closeSheet();
+      let done = 0;
+      let failed = 0;
+      for (let index = 0; index < old.length; index += 1) {
+        const entry = old[index];
+        const item = entry.item;
+        try {
+          let data = await getPhoto(item.id);
+          if (!data) {
+            const response = await fetch(item.photoUrl);
+            if (!response.ok) throw new Error('download ' + response.status);
+            data = await blobToDataUrl(await response.blob());
+            await putPhoto(item.id, data);
+          }
+          const oldUrl = item.photoUrl;
+          const oldThumb = item.thumbUrl || '';
+          await uploadPhoto(item);
+          if (!item.photoEnc) throw new Error('upload failed');
+          item.photo = true;
+          item.updatedAt = Date.now();
+          if (oldUrl) removeRemoteMediaItem({ url: oldUrl }).catch(() => {});
+          if (oldThumb) removeRemoteMediaItem({ url: oldThumb }).catch(() => {});
+          done += 1;
+          toast('Шифруем ' + (index + 1) + ' из ' + old.length);
+          saveQuiet();
+        } catch (error) {
+          failed += 1;
+        }
+      }
+      save();
+      renderAll();
+      scheduleSync(200);
+      toast(failed ? 'Готово: ' + done + ', не удалось: ' + failed : 'Готово: ' + done + ' фото зашифрованы');
+    },
+  });
+}
+
 /* ---------------- export / import / share ---------------- */
 
+async function getAllPhotosMap() {
+  const db = await openDB();
+  if (!db) return {};
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('photos', 'readonly');
+      const store = tx.objectStore('photos');
+      const keys = store.getAllKeys();
+      const values = store.getAll();
+      tx.oncomplete = () => {
+        const out = {};
+        for (let index = 0; index < (keys.result || []).length; index += 1) out[keys.result[index]] = values.result[index];
+        resolve(out);
+      };
+      tx.onerror = () => resolve({});
+    } catch (error) {
+      resolve({});
+    }
+  });
+}
+
+async function clearAllPhotos() {
+  photoCache.clear();
+  try {
+    const db = await openDB();
+    if (!db) return;
+    await new Promise((resolve) => {
+      const tx = db.transaction('photos', 'readwrite');
+      tx.objectStore('photos').clear();
+      tx.oncomplete = resolve;
+      tx.onerror = resolve;
+    });
+  } catch (error) {}
+}
+
+async function deriveBackupKey(password, salt, iterations) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    base,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
 async function exportData() {
-  const photos = {};
-  for (const memory of state.memories) {
-    if (!memory.photo) continue;
-    const data = await getPhoto(memory.id);
-    if (data) photos[memory.id] = data;
+  const password = window.prompt('Пароль для зашифрованной копии (минимум 6 символов)');
+  if (!password) return;
+  if (password.length < 6) {
+    toast('Пароль слишком короткий');
+    return;
   }
-  const payload = { app: 'dvoje', version: 1, exportedAt: new Date().toISOString(), state, photos };
-  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'dvoje-' + iso() + '.json';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
-  toast('Копия сохранена в файлы');
+  try {
+    toast('Собираем копию…');
+    const media = await getAllPhotosMap();
+    const backup = { app: 'dvoje', backup: 2, createdAt: new Date().toISOString(), state, media };
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveBackupKey(password, salt, 150000);
+    const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(backup)));
+    const envelope = {
+      app: 'dvoje',
+      backup: 2,
+      enc: 1,
+      kdf: 'PBKDF2-SHA256',
+      iterations: 150000,
+      salt: bytesToBase64(salt),
+      iv: bytesToBase64(iv),
+      ct: bytesToBase64(new Uint8Array(cipher)),
+    };
+    const blob = new Blob([JSON.stringify(envelope)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'dvoje-backup-' + iso() + '.dvoje';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast('Зашифрованная копия сохранена');
+  } catch (error) {
+    toast('Не получилось собрать копию');
+  }
 }
 
 async function importData(file) {
   try {
     const text = await file.text();
     const payload = JSON.parse(text);
-    if (!payload || payload.app !== 'dvoje' || !payload.state) throw new Error('bad file');
+    let backup;
+    if (payload && payload.app === 'dvoje' && payload.backup === 2 && payload.enc === 1) {
+      const password = window.prompt('Пароль от зашифрованной копии');
+      if (!password) return;
+      try {
+        const iterations = Number(payload.iterations) || 150000;
+        const key = await deriveBackupKey(password, base64ToBytes(payload.salt), iterations);
+        const plain = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: base64ToBytes(payload.iv) },
+          key,
+          base64ToBytes(payload.ct)
+        );
+        backup = JSON.parse(new TextDecoder().decode(plain));
+        if (!backup || backup.app !== 'dvoje' || backup.backup !== 2 || !backup.state) throw new Error('bad backup');
+      } catch (error) {
+        toast('Неверный пароль или повреждённая копия');
+        return;
+      }
+    } else if (payload && payload.app === 'dvoje' && payload.state) {
+      backup = { state: payload.state, media: payload.photos || {} };
+    } else {
+      throw new Error('bad file');
+    }
     confirmSheet({
       title: 'Заменить данные?',
-      text: 'Текущие воспоминания, даты и счётчики будут заменены данными из копии.',
+      text: 'Текущие воспоминания, даты, фото и счётчики будут заменены данными из копии.',
       confirmLabel: 'Заменить',
       onConfirm: async () => {
-        state = normalize(payload.state);
+        state = normalize(backup.state);
         state.deviceId = uid();
         resetRoomFolder();
-        save();
-        if (payload.photos) {
-          for (const id of Object.keys(payload.photos)) await putPhoto(id, payload.photos[id]);
+        await clearAllPhotos();
+        for (const id of Object.keys(backup.media || {})) {
+          if (backup.media[id]) await putPhoto(id, backup.media[id]);
         }
+        save();
         closeSheet();
         boot();
         toast('Данные восстановлены');
@@ -6042,7 +6200,7 @@ async function syncNow(reason) {
     return;
   }
   if (!navigator.onLine) {
-    setSyncStatus('error', 'Нет интернета. Синхронизация подождёт.');
+    setSyncStatus('offline');
     return;
   }
   syncInFlight = true;
@@ -6224,6 +6382,181 @@ function lastSyncLabel() {
   return iso(date) === iso() ? 'Обновлено в ' + time : 'Обновлено ' + dateShort.format(date) + ' в ' + time;
 }
 
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return value + ' Б';
+  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' КБ';
+  if (value < 1024 * 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' МБ';
+  return (value / (1024 * 1024 * 1024)).toFixed(2) + ' ГБ';
+}
+
+function pendingMediaCount() {
+  let count = 0;
+  for (const memory of state.memories || []) {
+    if (!memory || memory.deleted) continue;
+    if (memory.photo && !memory.photoUrl) count += 1;
+    for (const item of memory.gallery || []) if (item && (item.local || !item.url)) count += 1;
+  }
+  for (const place of state.places || []) if (place && !place.deleted && place.photo && !place.photoUrl) count += 1;
+  for (const message of state.messages || []) {
+    if (!message || message.deleted) continue;
+    if (message.type === 'photo' && !message.photoUrl) count += 1;
+    if (message.type === 'video' && !message.videoUrl) count += 1;
+  }
+  return count;
+}
+
+function openSyncDiagnostics() {
+  const online = navigator.onLine;
+  const pending = pendingMediaCount();
+  const partnerSeen = Object.entries(state.lastSeen || {}).filter(([device, at]) => device !== state.deviceId && Number(at) > 0).map(([, at]) => Number(at));
+  const latestSeen = partnerSeen.length ? Math.max(...partnerSeen) : 0;
+  const partnerVersions = Object.entries(state.versions || {}).filter(([device, entry]) => device !== state.deviceId && entry && Number(entry.build) > 0).sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0));
+  const latestVersion = partnerVersions[0];
+  const partnerStatus = !latestSeen && !latestVersion
+    ? 'Нет данных от партнёра'
+    : latestVersion && Number(latestVersion[1].build) < APP_BUILD
+      ? 'Старая версия приложения — обмен может не работать'
+      : latestSeen
+        ? (Date.now() - latestSeen < 180000 ? 'В сети' : 'Был(а) в сети ' + relativeSeen(Date.now() - latestSeen) + ' назад')
+        : 'Версия актуальна';
+  const wrap = document.createElement('div');
+  wrap.innerHTML = j(
+    '<h2>Диагностика синхронизации</h2>',
+    '<p class="sheet-sub">Что происходит с обменом между телефонами.</p>',
+    '<div class="diag-list">',
+    '<div class="stat-line"><span>Интернет</span><b>', online ? 'Есть' : 'Нет — отправим позже', '</b></div>',
+    '<div class="stat-line"><span>Статус</span><b>', esc(syncStatus === 'error' ? (syncError || 'Ошибка') : syncStatus === 'syncing' ? 'Синхронизируемся…' : syncStatus === 'off' ? 'Выключена' : 'Подключено'), '</b></div>',
+    '<div class="stat-line"><span>Последняя синхронизация</span><b>', esc(lastSyncLabel()), '</b></div>',
+    '<div class="stat-line"><span>Ждёт отправки</span><b>', (dirty || syncQueued || syncInFlight ? 'да' : 'нет'), pending ? ' · медиа: ' + pending : '', '</b></div>',
+    '<div class="stat-line"><span>Партнёр</span><b>', esc(partnerStatus), '</b></div>',
+    '<div class="stat-line"><span>Версия партнёра</span><b>', latestVersion ? esc(String(latestVersion[1].build)) : '—', '</b></div>',
+    '</div>',
+    '<div class="sheet-actions"><button class="btn btn-primary" type="button" data-diag-retry>Повторить синхронизацию</button></div>',
+    '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+  );
+  showSheet(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  wrap.querySelector('[data-diag-retry]').addEventListener('click', () => {
+    closeSheet();
+    toast('Синхронизируем…');
+    syncNow('diagnostics');
+  });
+}
+
+async function listRoomStorage() {
+  const folder = await roomFolder();
+  const files = [];
+  for (let offset = 0; offset < 10000; offset += 100) {
+    const response = await fetch(syncBase() + '/storage/v1/object/list/memories', {
+      method: 'POST',
+      headers: { ...syncHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefix: folder, limit: 100, offset }),
+    });
+    if (!response.ok) throw new Error('storage list ' + response.status);
+    const page = await response.json();
+    if (!Array.isArray(page) || !page.length) break;
+    files.push(...page.filter((item) => item && item.id).map((item) => ({
+      path: folder + '/' + item.name,
+      size: Number(item.metadata && item.metadata.size) || 0,
+      createdAt: item.created_at || '',
+    })));
+    if (page.length < 100) break;
+  }
+  return files;
+}
+
+function referencedStoragePaths() {
+  const paths = new Set();
+  const add = (url) => {
+    if (typeof url !== 'string') return;
+    const marker = '/storage/v1/object/public/memories/';
+    const index = url.indexOf(marker);
+    if (index < 0) return;
+    paths.add(decodeURIComponent(url.slice(index + marker.length).split('?')[0]));
+  };
+  for (const memory of state.memories || []) {
+    if (!memory || memory.deleted) continue;
+    add(memory.photoUrl);
+    add(memory.thumbUrl);
+    for (const item of memory.gallery || []) {
+      if (!item) continue;
+      add(item.url);
+      add(item.thumb);
+    }
+  }
+  for (const message of state.messages || []) {
+    if (!message || message.deleted) continue;
+    add(message.photoUrl);
+    add(message.videoUrl);
+    add(message.audioUrl);
+  }
+  for (const place of state.places || []) {
+    if (!place || place.deleted) continue;
+    add(place.photoUrl);
+    add(place.thumbUrl);
+  }
+  return paths;
+}
+
+async function openStorageCleanup() {
+  if (!state.sync.enabled) {
+    toast('Синхронизация не подключена');
+    return;
+  }
+  const wrap = document.createElement('div');
+  wrap.innerHTML = '<h2>Storage</h2><p class="sheet-sub">Проверяем файлы в облаке…</p>';
+  showSheet(wrap);
+  try {
+    await syncNow('storage-scan');
+    const files = await listRoomStorage();
+    const referenced = referencedStoragePaths();
+    const orphans = files.filter((file) => !referenced.has(file.path));
+    const old = orphans.filter((file) => Date.now() - new Date(file.createdAt).getTime() > 3600000);
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    const orphanBytes = orphans.reduce((sum, file) => sum + file.size, 0);
+    wrap.innerHTML = j(
+      '<h2>Storage</h2>',
+      '<p class="sheet-sub">Сколько занимают фото и видео в облаке.</p>',
+      '<div class="diag-list">',
+      '<div class="stat-line"><span>Всего файлов</span><b>', files.length, '</b></div>',
+      '<div class="stat-line"><span>Занято</span><b>', formatBytes(total), '</b></div>',
+      '<div class="stat-line"><span>Осиротевших</span><b>', orphans.length, ' · ', formatBytes(orphanBytes), '</b></div>',
+      '</div>',
+      '<p class="micro">Осиротевшие — файлы, на которые нет ссылок в воспоминаниях, чате или местах. Удаляются только старше часа.</p>',
+      old.length ? '<div class="sheet-actions"><button class="btn btn-primary" type="button" data-clean-storage="' + esc(old.map((file) => file.path).join('|')) + '">Очистить ' + old.length + '</button></div>' : '<p class="micro">Чистить нечего.</p>',
+      '<button class="link sheet-close" type="button" data-close>Закрыть</button>'
+    );
+    wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+    const cleanButton = wrap.querySelector('[data-clean-storage]');
+    if (cleanButton) {
+      cleanButton.addEventListener('click', () => {
+        const paths = cleanButton.dataset.cleanStorage.split('|').filter(Boolean);
+        confirmSheet({
+          title: 'Удалить осиротевшие файлы?',
+          text: 'Будет удалено ' + paths.length + ' файлов на ' + formatBytes(orphanBytes) + '.',
+          confirmLabel: 'Удалить',
+          onConfirm: async () => {
+            let removed = 0;
+            for (const path of paths) {
+              try {
+                const response = await fetch(syncBase() + '/storage/v1/object/memories/' + path, { method: 'DELETE', headers: syncHeaders() });
+                if (response.ok) removed += 1;
+              } catch (error) {}
+            }
+            closeSheet();
+            toast('Удалено файлов: ' + removed);
+            openStorageCleanup();
+          },
+        });
+      });
+    }
+  } catch (error) {
+    wrap.innerHTML = '<h2>Storage</h2><p class="sheet-sub">Не получилось получить список файлов: ' + esc(error.message || 'ошибка') + '</p><button class="link" type="button" data-close>Закрыть</button>';
+    wrap.querySelector('[data-close]').addEventListener('click', closeSheet);
+  }
+}
+
 function renderSync() {
   const badge = $('#sync-badge');
   const body = $('#sync-body');
@@ -6232,6 +6565,9 @@ function renderSync() {
   badge.className = 'badge';
   if (!enabled) {
     badge.textContent = 'выкл';
+  } else if (!navigator.onLine || syncStatus === 'offline') {
+    badge.textContent = 'офлайн';
+    badge.classList.add('err');
   } else if (syncStatus === 'error') {
     badge.textContent = 'ошибка';
     badge.classList.add('err');
@@ -6253,7 +6589,11 @@ function renderSync() {
   let dot = '';
   let title = 'Подключено';
   let subtitle = lastSyncLabel();
-  if (syncStatus === 'syncing') {
+  if (!navigator.onLine || syncStatus === 'offline') {
+    dot = 'err';
+    title = 'Нет сети';
+    subtitle = 'Изменения сохранены — отправим, когда появится интернет.';
+  } else if (syncStatus === 'syncing') {
     dot = 'wait';
     title = 'Синхронизируемся…';
     subtitle = 'Секунду.';
@@ -6267,6 +6607,7 @@ function renderSync() {
     '<div class="sync-status"><span class="sync-dot ', dot, '"></span><span><b>', title, '</b><small>', esc(subtitle), '</small></span></div>',
     '<div class="sync-actions">',
     '<button class="btn btn-soft" type="button" data-sync="now">Синхронизировать</button>',
+    '<button class="btn btn-soft" type="button" data-sync="diagnostics">Диагностика</button>',
     '<button class="btn btn-soft" type="button" data-sync="invite">Доступ для второй половинки</button>',
     '<button class="btn btn-soft" type="button" data-sync="help">Инструкция</button>',
     '<button class="btn btn-soft" type="button" data-sync="off">Отключить</button>',
@@ -6460,9 +6801,16 @@ function handleSyncHash() {
 
 window.addEventListener('online', () => {
   if (!state.sync.enabled) return;
+  setSyncStatus('syncing');
+  toast('Интернет вернулся — отправляем изменения');
   realtimeStart();
   touchPresence(true);
   syncNow('online');
+});
+
+window.addEventListener('offline', () => {
+  if (!state.sync.enabled) return;
+  setSyncStatus('offline');
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -6774,6 +7122,8 @@ function wire() {
   });
 
   $('#export-btn').addEventListener('click', exportData);
+  on('#storage-cleanup', 'click', openStorageCleanup);
+  on('#migrate-photos', 'click', migrateOldPhotos);
   $('#import-btn').addEventListener('click', () => $('#import-file').click());
   $('#import-file').addEventListener('change', (event) => {
     const file = event.target.files && event.target.files[0];
@@ -7049,7 +7399,8 @@ function wire() {
     else if (action === 'now') {
       toast('Синхронизируем…');
       syncNow('manual');
-    } else if (action === 'invite') openSyncInvite();
+    } else if (action === 'diagnostics') openSyncDiagnostics();
+    else if (action === 'invite') openSyncInvite();
     else if (action === 'help') openSyncHelp();
     else if (action === 'off') openSyncDisconnect();
   });
