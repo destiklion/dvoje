@@ -336,6 +336,7 @@ function blankState() {
     messages: [],
     jar: { goal: 0, goalUpdatedAt: 0, entries: [] },
     quarrels: {},
+    counterRevisions: { quarrels: {}, offenses: { me: {}, partner: {} } },
     offenses: { me: {}, partner: {} },
     nuts: [],
     lastSeen: {},
@@ -506,6 +507,7 @@ function normalize(raw) {
     messages: normalizeEntities(raw.messages),
     jar: normalizeJar(raw.jar),
     quarrels: normalizeDeviceCounts(raw.quarrels),
+    counterRevisions: normalizeCounterRevisions(raw.counterRevisions),
     offenses: {
       me: normalizeDeviceCounts(raw.offenses && raw.offenses.me),
       partner: normalizeDeviceCounts(raw.offenses && raw.offenses.partner),
@@ -1792,18 +1794,24 @@ function decrementDeviceCount(map, ownKey) {
   const keys = Object.keys(map || {})
     .filter((key) => (Number(map[key]) || 0) > 0)
     .sort((a, b) => (a === ownKey ? -1 : b === ownKey ? 1 : 0));
-  if (!keys.length) return false;
+  if (!keys.length) return '';
   map[keys[0]] = Math.max(0, (Number(map[keys[0]]) || 0) - 1);
-  return true;
+  return keys[0];
 }
 
 function adjustQuarrel(delta) {
   if (!state.quarrels) state.quarrels = {};
+  let changedKey = state.deviceId;
   if (delta < 0) {
-    if (!decrementDeviceCount(state.quarrels, state.deviceId)) return;
+    const key = decrementDeviceCount(state.quarrels, state.deviceId);
+    if (!key) return;
+    changedKey = key;
   } else {
     state.quarrels[state.deviceId] = (Number(state.quarrels[state.deviceId]) || 0) + 1;
   }
+  if (!state.counterRevisions) state.counterRevisions = { quarrels: {}, offenses: { me: {}, partner: {} } };
+  if (!state.counterRevisions.quarrels) state.counterRevisions.quarrels = {};
+  state.counterRevisions.quarrels[changedKey] = Date.now();
   save();
   renderExtraStats();
   playSound('pop');
@@ -1813,11 +1821,18 @@ function adjustOffense(person, delta) {
   if (person !== 'me' && person !== 'partner') return;
   if (!state.offenses) state.offenses = { me: {}, partner: {} };
   if (!state.offenses[person]) state.offenses[person] = {};
+  let changedKey = state.deviceId;
   if (delta < 0) {
-    if (!decrementDeviceCount(state.offenses[person], state.deviceId)) return;
+    const key = decrementDeviceCount(state.offenses[person], state.deviceId);
+    if (!key) return;
+    changedKey = key;
   } else {
     state.offenses[person][state.deviceId] = (Number(state.offenses[person][state.deviceId]) || 0) + 1;
   }
+  if (!state.counterRevisions) state.counterRevisions = { quarrels: {}, offenses: { me: {}, partner: {} } };
+  if (!state.counterRevisions.offenses) state.counterRevisions.offenses = { me: {}, partner: {} };
+  if (!state.counterRevisions.offenses[person]) state.counterRevisions.offenses[person] = {};
+  state.counterRevisions.offenses[person][changedKey] = Date.now();
   save();
   renderExtraStats();
   playSound('pop');
@@ -3229,10 +3244,10 @@ function renderChatPresence() {
     : name + ' был(а) в сети ' + relativeSeen(diff) + ' назад';
 }
 
-function touchPresence() {
+function touchPresence(force) {
   if (!state.sync || !state.sync.enabled || !navigator.onLine) return;
   const now = Date.now();
-  if (now - (Number(state.lastSeen && state.lastSeen[state.deviceId]) || 0) < 90000) return;
+  if (!force && now - (Number(state.lastSeen && state.lastSeen[state.deviceId]) || 0) < 90000) return;
   if (!state.lastSeen) state.lastSeen = {};
   state.lastSeen[state.deviceId] = now;
   if (!state.versions) state.versions = {};
@@ -3440,9 +3455,19 @@ function shareChatMessage(message) {
   }
 }
 
+function scrollChatToBottom() {
+  const list = $('#chat-list');
+  if (!list) return;
+  const bottom = list.getBoundingClientRect().bottom + window.scrollY;
+  window.scrollTo({ top: Math.max(0, bottom + 86 - window.innerHeight), behavior: 'auto' });
+}
+
 function renderChat(forceScroll) {
   const list = $('#chat-list');
   if (!list) return;
+  const chatActive = !$('#view-chat').hidden;
+  const previousScroll = window.scrollY;
+  const nearBottom = chatActive && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
   applyChatTheme();
   renderChatPresence();
   renderPinned();
@@ -3544,17 +3569,29 @@ function renderChat(forceScroll) {
       '</div>'
     );
   }).join('');
-  hydratePhotos(list);
+  const hydrateDone = hydratePhotos(list);
   hydrateAudio(list);
   list.querySelectorAll('audio').forEach(attachAudioRecovery);
   renderChatBadge();
   renderPending();
   renderReplyBar();
-  if (!$('#view-chat').hidden && (forceScroll || changed)) {
+  const shouldScroll = Boolean(forceScroll || (changed && nearBottom));
+  if (chatActive) {
+    if (!shouldScroll) window.scrollTo(0, previousScroll);
     requestAnimationFrame(() => {
-      const last = list.lastElementChild;
-      if (last) last.scrollIntoView({ block: 'end' });
+      if (shouldScroll) scrollChatToBottom();
+      else window.scrollTo(0, previousScroll);
     });
+    Promise.resolve(hydrateDone).then(() => {
+      if (shouldScroll) scrollChatToBottom();
+      else window.scrollTo(0, previousScroll);
+    }).catch(() => {});
+    if (shouldScroll) {
+      list.querySelectorAll('img, video').forEach((media) => {
+        media.addEventListener('loadedmetadata', scrollChatToBottom, { once: true });
+        media.addEventListener('load', scrollChatToBottom, { once: true });
+      });
+    }
   }
 }
 
@@ -5651,6 +5688,7 @@ function payloadOf(source) {
     plans: (source.plans || []).map((item) => ({ ...item })),
     messages: (source.messages || []).map((item) => ({ ...item })),
     quarrels: source.quarrels || {},
+    counterRevisions: source.counterRevisions || { quarrels: {}, offenses: { me: {}, partner: {} } },
     offenses: {
       me: (source.offenses && source.offenses.me) || {},
       partner: (source.offenses && source.offenses.partner) || {},
@@ -5720,6 +5758,7 @@ function fromPayload(payload) {
     messages: normalizeEntities(payload.messages),
     jar: normalizeJar(payload.jar),
     quarrels: normalizeDeviceCounts(payload.quarrels),
+    counterRevisions: normalizeCounterRevisions(payload.counterRevisions),
     offenses: {
       me: normalizeDeviceCounts(payload.offenses && payload.offenses.me),
       partner: normalizeDeviceCounts(payload.offenses && payload.offenses.partner),
@@ -5817,10 +5856,58 @@ function mergeJar(localJar, remoteJar) {
   };
 }
 
+function normalizeCounterRevisions(raw) {
+  const out = { quarrels: {}, offenses: { me: {}, partner: {} } };
+  if (!raw || typeof raw !== 'object') return out;
+  for (const key of Object.keys(raw.quarrels || {})) out.quarrels[key] = Number(raw.quarrels[key]) || 0;
+  for (const person of ['me', 'partner']) {
+    for (const key of Object.keys((raw.offenses && raw.offenses[person]) || {})) {
+      out.offenses[person][key] = Number(raw.offenses[person][key]) || 0;
+    }
+  }
+  return out;
+}
+
+function mergeRevisedCounts(localMap, remoteMap, localRev, remoteRev) {
+  const out = {};
+  const keys = new Set([...Object.keys(localMap || {}), ...Object.keys(remoteMap || {})]);
+  for (const key of keys) {
+    const lv = Number(localMap && localMap[key]) || 0;
+    const rv = Number(remoteMap && remoteMap[key]) || 0;
+    const lt = Number(localRev && localRev[key]) || 0;
+    const rt = Number(remoteRev && remoteRev[key]) || 0;
+    if (lt > rt) out[key] = lv;
+    else if (rt > lt) out[key] = rv;
+    else out[key] = Math.max(lv, rv);
+  }
+  return out;
+}
+
+function mergeRevisions(localRev, remoteRev) {
+  const out = {};
+  for (const source of [localRev || {}, remoteRev || {}]) {
+    for (const key of Object.keys(source)) out[key] = Math.max(Number(out[key]) || 0, Number(source[key]) || 0);
+  }
+  return out;
+}
+
+function mergeCounterRevisions(localRaw, remoteRaw) {
+  const local = normalizeCounterRevisions(localRaw);
+  const remote = normalizeCounterRevisions(remoteRaw);
+  return {
+    quarrels: mergeRevisions(local.quarrels, remote.quarrels),
+    offenses: {
+      me: mergeRevisions(local.offenses.me, remote.offenses.me),
+      partner: mergeRevisions(local.offenses.partner, remote.offenses.partner),
+    },
+  };
+}
+
 function mergeStates(local, remote) {
   if (!remote) return local;
   const newerProfile = (remote.profileUpdatedAt || 0) > (local.profileUpdatedAt || 0);
   const profile = newerProfile ? remote : local;
+  const counterRevisions = mergeCounterRevisions(local.counterRevisions, remote.counterRevisions);
   const counters = {};
   for (const source of [local, remote]) {
     for (const device of Object.keys(source.counters || {})) {
@@ -5857,11 +5944,12 @@ function mergeStates(local, remote) {
     plans: mergeEntities(local.plans, remote.plans),
     messages: mergeChatMessages(local.messages, remote.messages),
     jar: mergeJar(local.jar, remote.jar),
-    quarrels: mergeDeviceCounts(local.quarrels, remote.quarrels),
+    quarrels: mergeRevisedCounts(local.quarrels, remote.quarrels, local.counterRevisions && local.counterRevisions.quarrels, remote.counterRevisions && remote.counterRevisions.quarrels),
     offenses: {
-      me: mergeDeviceCounts(local.offenses && local.offenses.me, remote.offenses && remote.offenses.me),
-      partner: mergeDeviceCounts(local.offenses && local.offenses.partner, remote.offenses && remote.offenses.partner),
+      me: mergeRevisedCounts(local.offenses && local.offenses.me, remote.offenses && remote.offenses.me, local.counterRevisions && local.counterRevisions.offenses && local.counterRevisions.offenses.me, remote.counterRevisions && remote.counterRevisions.offenses && remote.counterRevisions.offenses.me),
+      partner: mergeRevisedCounts(local.offenses && local.offenses.partner, remote.offenses && remote.offenses.partner, local.counterRevisions && local.counterRevisions.offenses && local.counterRevisions.offenses.partner, remote.counterRevisions && remote.counterRevisions.offenses && remote.counterRevisions.offenses.partner),
     },
+    counterRevisions,
     nuts: mergeEntities(local.nuts, remote.nuts),
     lastSeen: mergeDeviceCounts(local.lastSeen, remote.lastSeen),
     answers: mergeEntities(local.answers, remote.answers),
@@ -5888,6 +5976,7 @@ function applyMerged(merged) {
   state.messages = merged.messages || [];
   state.jar = merged.jar || { goal: 0, goalUpdatedAt: 0, entries: [] };
   state.quarrels = merged.quarrels || {};
+  state.counterRevisions = normalizeCounterRevisions(merged.counterRevisions);
   state.offenses = merged.offenses || { me: {}, partner: {} };
   state.nuts = merged.nuts || [];
   state.lastSeen = merged.lastSeen || {};
@@ -6370,15 +6459,27 @@ function handleSyncHash() {
 }
 
 window.addEventListener('online', () => {
-  if (state.sync.enabled) syncNow('online');
+  if (!state.sync.enabled) return;
+  realtimeStart();
+  touchPresence(true);
+  syncNow('online');
 });
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.sync.enabled) {
-    touchPresence();
+    touchPresence(true);
     renderChatPresence();
-    if (!realtimeSocket || realtimeSocket.readyState > 1) realtimeStart();
+    realtimeStart();
     syncNow('focus');
+  }
+});
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && state.sync.enabled) {
+    touchPresence(true);
+    renderChatPresence();
+    realtimeStart();
+    syncNow('pageshow');
   }
 });
 
@@ -6463,7 +6564,7 @@ function switchTab(tab) {
   if (tab === 'today') renderHome();
   else if (tab === 'feed') renderFeed();
   else if (tab === 'dates') renderDates();
-  else if (tab === 'chat') renderChat(true);
+  else if (tab === 'chat') { touchPresence(true); renderChat(true); }
   else if (tab === 'us') renderUs();
 }
 
